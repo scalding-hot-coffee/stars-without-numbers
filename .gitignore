@@ -1,0 +1,28 @@
+# Clojure CLI classpath cache
+.cpcache/
+
+# nREPL / cider
+.nrepl-port
+.nrepl_history
+.lsp/
+
+# clj-kondo cache (keep the config, ignore the cache)
+.clj-kondo/.cache/
+
+# build output
+target/
+*.class
+
+# datalevin storage - wherever you end up pointing (d/get-conn ...)
+# keep the db dir out of the repo:
+data/
+datalevin/
+
+# the rulebook - 9MB binary, keep out of git history
+resources/shared/*.pdf
+
+# OS / editor junk
+.DS_Store
+*~
+.#*
+#*#
