@@ -9,7 +9,8 @@
    This ns reads the raw loaded tree only — no interpretation of content
    beyond what the per-chapter domain queries below document."
   (:require [clojure.string :as str]
-            [datalevin.core :as d]))
+            [datalevin.core :as d]
+            [com.shc.stars-without-numbers.db :as db]))
 
 (def titles
   "Keyword -> book chapter title registry."
@@ -184,6 +185,34 @@
   (mapv :section/title
         (subsections conn "Character Creation/Choosing a Focus/The Focus List")))
 
+(comment
+  ;; Scratchpad — evaluate forms here against the loaded db. ensure-loaded!
+  ;; opens the persisted db (data/swn, gitignored) and only runs the
+  ;; pdf extract/load pipeline when the db is empty — an ordinary REPL
+  ;; pays nothing. See db.clj for the ELT pipeline.
+  (def conn (db/ensure-loaded!))
+
+  (count (all-chapters conn))
+  (mapv :section/title (sections conn (:character-creation titles)))
+  (take 5 (backgrounds conn))
+  (classes conn)
+  (count (foci conn))
+
+  (first (ranged-weapons conn))
+  (first (melee-weapons conn))
+  (first (heavy-weapons conn))
+  (first (vehicles conn))
+  (first (hulls conn))
+  (first (armor-items conn))
+  (count (world-tag-index conn))
+  (count (faction-assets conn :cunning))
+
+  (mapv :section/title (chapter-subsections conn (:psionics titles)))
+  (chapter-text conn (:front-matter titles))
+
+  (db/close conn)
+  )
+
 ;;; Psionics ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (defn disciplines
@@ -272,7 +301,124 @@
                       :hardpoints hard :class class})))))
        vec))
 
-;;; Sector Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;; Equipment and Vehicles: weapons and vehicles ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defn- table-rows
+  "All basic-extraction rows of a section, concatenated across its pages
+  and tables. For row filtering/parsing by callers."
+  [conn key]
+  (->> (section-pages conn key)
+       (mapcat :page/basic-tables)
+       (mapcat identity)
+       vec))
+
+(defn- parse-dmg-cell
+  "Split a fused \"Name Dmg Range\" cell like \"Rifle 1d10+2 200/400\"
+  into [name dmg range]."
+  [cell]
+  (when-let [[_ name dmg range]
+             (re-matches #"(.+?)\s+(\d+d\d+[+*#]?\d*)\s+([\d,]+/[\d,]+)\s*$"
+                         (str cell))]
+    [name dmg range]))
+
+(defn- parse-attr-tail
+  "Split a fused \"Attr Enc TL\" tail like \"Dex 2 1\" or \"Dex 2 4\" into
+  [attr enc tl]."
+  [cell]
+  (when-let [[_ attr enc tl]
+             (re-matches #"(\S+)\s+(\d+)\s+(\d+)\s*$" (str cell))]
+    [attr enc tl]))
+
+(defn ranged-weapons
+  "Parsed rows of the Ranged Weapons stat table (basic extraction,
+   pdf pages 69-70): {:name :dmg :range :cost :magazine :attr :enc :tl}
+   maps. Values are raw strings; magazine can be \"N/A\" or \"1@\"."
+  [conn]
+  (keep (fn [[head _ _ cost magazine tail]]
+          (when-let [[name dmg range] (parse-dmg-cell head)]
+            (when-let [[attr enc tl] (parse-attr-tail tail)]
+              {:name name :dmg dmg :range range
+               :cost cost :magazine magazine
+               :attr attr :enc enc :tl tl})))
+        (table-rows conn "Equipment and Vehicles/Ranged Weapons")))
+
+(defn melee-weapons
+  "Parsed rows of the Melee Weapons stat table (basic extraction,
+   pdf page 71): {:name :dmg :shock :attr :cost :enc :tl} maps. The
+  generic rows (Small primitive weapon ...) are included; the Unarmed
+  attack row has \"-\" cost/enc/tl."
+  [conn]
+  (keep (fn [[head tail]]
+          (when-let [[_ name dmg shock]
+                     (re-matches #"(.+?)\s+(1d\d+(?:\+\d+)?)\s+(.+?)\s*$"
+                                 (str head))]
+            (when-let [[_ attr cost enc tl]
+                       (re-matches #"(\S+)\s+([\d,-]+)\s+([\d,-]+)\s+([\d,-]+)\s*$"
+                                   (str tail))]
+              {:name name :dmg dmg :shock shock
+               :attr attr :cost cost :enc enc :tl tl})))
+        (table-rows conn "Equipment and Vehicles/Melee Weapons")))
+
+(defn heavy-weapons
+  "Parsed rows of the Heavy Weapons stat table (basic extraction,
+   pdf page 72): {:name :dmg :range :cost :magazine :enc :attr :tl}
+  maps. Magazine/attr can be \"-\"; dmg can carry a \"#\" (auto-hit cone)."
+  [conn]
+  (keep (fn [[head tail]]
+          (when-let [[name dmg range] (parse-dmg-cell head)]
+            (when-let [[_ cost magazine enc attr tl]
+                       (re-matches #"([\d,-]+)\s+([\d,-]+)\s+([\d,*-]+)\s+(\S+)\s+(\d+)\s*$"
+                                   (str tail))]
+              {:name name :dmg dmg :range range
+               :cost cost :magazine magazine :enc enc
+               :attr attr :tl tl})))
+        (table-rows conn "Equipment and Vehicles/Heavy Weapons")))
+
+(defn vehicles
+  "Parsed rows of the Types of Vehicles stat table (basic extraction,
+   pdf page 81): {:name :cost :speed :armor :hp :crew :tonnage :tl}
+  maps. Values are raw strings; the gravtank's speed is \"Special\"."
+  [conn]
+  (keep (fn [[left right]]
+          (when-let [[_ name cost speed]
+                     (re-matches #"(.+?)\s+([\d,]+)\s+(\S+)\s*$" (str left))]
+            (when-let [[_ armor hp crew tonnage tl]
+                       (re-matches #"(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$"
+                                   (str right))]
+              {:name name :cost cost :speed speed :armor armor
+               :hp hp :crew crew :tonnage tonnage :tl tl})))
+        (table-rows conn "Equipment and Vehicles/Vehicles")))
+
+;;; Factions ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(def faction-asset-categories
+  "Keyword -> asset table section key."
+  {:cunning "Factions/Cunning Assets"
+   :force   "Factions/Force Assets"
+   :wealth  "Factions/Wealth Assets"})
+
+(defn faction-assets
+  "Parsed rows of a faction asset stat table (basic extraction):
+   {:name :hp :cost :tl :type :attack :counter :note} maps. `category`
+   is :cunning, :force or :wealth (see faction-asset-categories).
+   The tabula layout fuses Type+Attack into one cell and Counter+Note
+   into another; both are split on their natural boundary. The Base
+   of Influence row's hp/cost are \"*\" (pay FacCreds for base HP)."
+  [conn category]
+  (keep (fn [[name hp cost tl type-attack _ counter-note]]
+          (when (and (seq name)
+                     (re-matches #"\d+" (str hp))
+                     (re-matches #"\d+" (str cost))
+                     (re-matches #"\d+" (str tl)))
+            (let [[type attack] (str/split (str type-attack) #"\s+" 2)
+                  [counter note] (str/split (str counter-note) #"\s+" 2)]
+              {:name name :hp hp :cost cost :tl tl
+               :type type :attack attack
+               :counter counter
+               :note (some-> note str/trim)})))
+        (table-rows conn (get faction-asset-categories category))))
+
+;;; Sector Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; The d100 tag index is four columns of 25: index row k holds tags k,
 ;; k+25, k+50 and k+75. Basic extraction fuses each row into two cells,

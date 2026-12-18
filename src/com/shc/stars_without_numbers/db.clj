@@ -14,20 +14,33 @@
    db dir is rebuilt.
 
    Datalevin 1.2.12 quirk: on-disk data is always complete and correct, but
-   queries in the same process, in the same instant after a load, can
-   transiently serve a stale join view (e.g. ref joins returning nothing).
-   Re-query, or re-open the conn — a fresh process always reads the full
-   committed state.
+   datalog joins over multiple attributes of one entity can serve a stale
+   view — even in a fresh process on a previously-loaded db (observed:
+   a [?c :chapter/title ?t] [?c :chapter/order ?o] join matching exactly
+   one chapter of fifteen, and stats' per-chapter section counts coming back
+   zero while the total count is correct in the same query). A re-query
+   with a warmer db, or restructuring to single-attribute queries + pull,
+   reads the full committed state — see chapters/all-chapters.
 
    All page indices are 0-based PDF page indices; ranges are half-open
    [start end). Storage lands in `db-path` (gitignored)."
   (:require [clojure.set :as set]
             [clojure.string :as str]
+            [clojure.java.io :as io]
             [com.shc.stars-without-numbers.pdf :as pdf]
             [datalevin.core :as d])
   (:import [technology.tabula.extractors SpreadsheetExtractionAlgorithm]))
 
-(def db-path "data/swn")
+(def project-root
+  "The project root, derived from the classpath (resources dir), so the
+   db path never depends on the REPL's working directory."
+  (delay (-> (io/resource "shared/dice-grammar.bnf")
+             io/as-file
+             .getParentFile        ; shared/
+             .getParentFile        ; resources/
+             .getParentFile)))    ; project root
+
+(def db-path (str (io/file @project-root "data" "swn")))
 
 (def schema
   {:chapter/title      {:db/valueType :db.type/string
@@ -84,6 +97,14 @@
 (defn close
   [conn]
   (d/close conn))
+
+(defn loaded?
+  "True when the db holds a loaded book (any chapter entities). Cheap
+   single-attribute query — safe against the Datalevin join quirk."
+  [conn]
+  (pos? (count (d/q '[:find [?e ...]
+                       :where [?e :chapter/title _]]
+                     (d/db conn)))))
 
 ;; ---------------------------------------------------------------------------
 ;; extraction geometry (structure only — no content interpretation)
@@ -199,6 +220,19 @@
    Idempotent; drive from a REPL or script."
   [conn doc]
   (mapv #(load-chapter! conn doc %) (book-chapters doc)))
+
+(defn ensure-loaded!
+  "Open a conn (default db-path) and load the book into it ONLY if it is
+   empty — the on-disk db is the cache, so an ordinary REPL pays nothing.
+   Returns the ready conn."
+  ([] (ensure-loaded! db-path))
+  ([path]
+   (let [conn (open-conn path)]
+     (when-not (loaded? conn)
+       (let [doc (pdf/load-pdf)]
+         (try (load-book! conn doc)
+              (finally (.close doc)))))
+     conn)))
 
 (defn stats
   "Soundness/completeness report for a loaded db. `expected-pages` is the
