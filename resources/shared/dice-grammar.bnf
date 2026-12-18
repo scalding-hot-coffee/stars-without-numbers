@@ -1,0 +1,14 @@
+expr = term (ws? (plus | minus) ws? term)*
+term = factor (ws? times ws? factor)*
+factor = paren | bracket-array | individual-dice | dice | number | variable
+paren = <'('> ws? expr ws? <')'>
+bracket-array = <'{'> ws? dice-list ws? <'}'>
+dice-list = factor (ws factor)*
+individual-dice = number <'X'> <'d'> number
+dice = (number)? <'d'> number
+number = #'[0-9]+'
+variable = #'[A-Za-z]+'
+plus = '+'
+minus = '-'
+times = 'x' | '*'
+<ws> = #'\s+'
