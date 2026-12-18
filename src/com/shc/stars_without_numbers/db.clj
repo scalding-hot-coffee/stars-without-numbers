@@ -88,6 +88,27 @@
    :page/basic-tables       {:db/valueType :db.type/idoc
                              :db/cardinality :db.cardinality/one}
    :page/spreadsheet-tables {:db/valueType :db.type/idoc
+                             :db/cardinality :db.cardinality/one}
+
+   ;; transform layer: parsed Character Creation backgrounds
+   ;; (see transform.clj — upserted idempotently, keyed on identity)
+   :background/roll        {:db/valueType :db.type/long
+                             :db/unique :db.unique/identity
+                             :db/cardinality :db.cardinality/one}
+   :background/title       {:db/valueType :db.type/string
+                             :db/unique :db.unique/identity
+                             :db/cardinality :db.cardinality/one}
+   :background/blurb       {:db/valueType :db.type/string
+                             :db/cardinality :db.cardinality/one}
+   :background/free-skill  {:db/valueType :db.type/string
+                             :db/cardinality :db.cardinality/one}
+   :background/quick-skills {:db/valueType :db.type/idoc
+                              :db/cardinality :db.cardinality/one}
+   :background/growth      {:db/valueType :db.type/idoc
+                             :db/cardinality :db.cardinality/one}
+   :background/learning    {:db/valueType :db.type/idoc
+                             :db/cardinality :db.cardinality/one}
+   :background/section    {:db/valueType :db.type/ref
                              :db/cardinality :db.cardinality/one}})
 
 (defn open-conn
