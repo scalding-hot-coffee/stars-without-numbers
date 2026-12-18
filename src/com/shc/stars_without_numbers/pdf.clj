@@ -50,6 +50,3 @@
    it as data. Returns [] if the PDF has no outline."
   [doc]
   (vec (some-> doc .getDocumentCatalog .getDocumentOutline .children)))
-
-(comment
-  (->data (second (chapters pdf)) pdf))
