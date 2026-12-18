@@ -167,11 +167,211 @@
 
 ;;; Character Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defn backgrounds
-  "The background names, in book order (Barbarian ... Worker)."
+;; Book order: Summary of Character Creation / Attributes / Skills /
+;; Choosing a Background / Character Classes / Choosing a Focus /
+;; Final Touches / Equipment Packages / Quick Character Creation.
+;; Parsers for everything before the backgrounds are still to come.
+
+(def ^:private background-list-key "Character Creation/Choosing a Background")
+
+(def ^:private skill-token-re
+  "A background skill entry like \"Talk-0\", \"Any Combat-0\" or the
+   compound \"Shoot or Trade-0\"."
+  #"[A-Z][A-Za-z]*(?: (?:or )?[A-Z][A-Za-z]*)*-[01]")
+
+(def ^:private swn-skills
+  "The game's skill vocabulary (Skills chapter), used to resolve learning
+   values that tabula fuses into the neighboring prose mid-word — e.g.
+   \"Connectderstanding...\" -> Connect, \"Any Combatperhaps...\" -> Any
+   Combat. Constant because the book is constant."
+  #{"Administer" "Any Combat" "Any Skill" "Connect" "Exert" "Fix" "Heal"
+    "Know" "Lead" "Notice" "Perform" "Pilot" "Program" "Punch" "Shoot"
+    "Sneak" "Stab" "Survive" "Talk" "Trade" "Work"})
+
+(defn- leading-skill
+  "The known skill name prefixing `s`, longest first, or nil."
+  [s]
+  (some #(when (str/starts-with? (str s) %) %)
+        (sort-by count > swn-skills)))
+
+(def ^:private list-blurb-fixups
+  "Tabula fuses the adjacent prose column into two of the d20 list rows
+   (\"...or worseskills that fit that past.\"); the printed blurbs for
+   those rolls are restored here. Fixed artifact, fixed repair."
+  {"Criminal" "thief, rogue, liar, or worse"
+   "Worker" "a cube drone or day laborer"})
+
+(defn- background-d20-list
+  "The d20 background table (Choosing a Background, first page):
+   [{:roll 1 :title \"Barbarian\" :blurb \"born of a primitive world\"}]."
   [conn]
-  (mapv :section/title
-        (subsections conn "Character Creation/Choosing a Background")))
+  (->> (take 1 (section-pages conn background-list-key))
+       (mapcat :page/basic-tables)
+       (mapcat identity)
+       (keep (fn [[c0 entry]]
+               (or (when-let [[_ roll title blurb]
+                             (re-matches #"(\d+)\s+([A-Za-z]+)[.,]\s+(.*)\s*$"
+                                         (str/trim (str entry)))]
+                     {:roll (parse-long roll) :title title
+                      :blurb (or (list-blurb-fixups title) blurb)})
+                   ;; two rows invert: title+blurb fused into the prose
+                   ;; cell, the roll bare in the entry cell
+                   (when-let [[_ roll] (re-matches #"(\d+)$" (str/trim (str entry)))]
+                     (when-let [[_ title blurb]
+                                (re-matches #"([A-Za-z]+)[.,]\s+(.*)"
+                                            (str/trim (str c0)))]
+                       {:roll (parse-long roll) :title title
+                        :blurb (or (list-blurb-fixups title) blurb)})))))
+       vec))
+
+(def ^:private block-cues
+  "Header/label cells that are neither numbers nor values."
+  #{"Free Skill" "Quick Skills" "Growth" "Learning"})
+
+(defn- block-cells
+  "Split a detail-block row's cells (beyond the prose cell) into
+   number/value pairs and orphan values. A bare number pairs with the
+   next non-cue cell — or stays valueless when the value fused into the
+   prose cell; a fused \"N Value\" cell pairs internally; cues and skill
+   tokens are neither pair data nor orphans."
+  [row]
+  (let [cue? (fn [c] (or (contains? block-cues c)
+                          (re-matches #"d\d.*" c)
+                          ;; page running headers ("backgrounds •11")
+                          (re-matches #".*backgrounds\s+•\d+.*" c)))]
+    (loop [cells (rest row) pairs [] orphans [] pending nil]
+      (if (empty? cells)
+        [(if pending (conj pairs [pending nil]) pairs) orphans]
+        (let [c (str/trim (str (first cells)))]
+          (cond
+            (re-matches #"\d+" c)
+            (recur (rest cells)
+                   (if pending (conj pairs [pending nil]) pairs)
+                   orphans
+                   (parse-long c))
+
+            (and pending (seq c) (not (cue? c)))
+            (recur (rest cells) (conj pairs [pending c]) orphans nil)
+
+            (and (seq c) (not pending) (not (cue? c))
+                 (re-find #"^(\d+)\s+(.+)$" c))
+            (recur (rest cells)
+                   (conj pairs [(parse-long (nth (re-find #"^(\d+)\s+(.+)$" c) 1))
+                                (nth (re-find #"^(\d+)\s+(.+)$" c) 2)])
+                   orphans nil)
+
+            (and (seq c) (not (cue? c)) (not (re-matches skill-token-re c)))
+            (recur (rest cells) pairs (conj orphans c) pending)
+
+            :else (recur (rest cells) pairs orphans pending)))))))
+
+(defn- background-block
+  "Parse one background's detail block from its pages' basic tables:
+   {:free-skill :quick-skills :growth :learning}. Growth is d8,
+   Learning d6 — verified against the data (the printed header fuses
+   ambiguously, but the growth column runs 1-8 and learning 1-6, with
+   growth rows 7-8 spilling into the learning column slot after
+   learning ends at 6, distinguishable by row number alone)."
+  [conn title]
+  (let [sec (section conn (str background-list-key "/" title))
+        ;; the background's own section is [start end] with end shared
+        ;; with the next background's page (two per page), so read the
+        ;; pages inclusively
+        rows (->> (range (:section/start-page sec) (inc (:section/end-page sec)))
+                  (map #(page conn %))
+                  (mapcat :page/basic-tables)
+                  (mapcat identity))
+        title-row? (fn [[c0]] (= title (str/trim (str c0))))
+        ;; a block boundary is a solo short capitalized cell with no
+        ;; sentence punctuation — the next background's title, or prose
+        ;; headings like "Building a Background for a PC". Plain prose
+        ;; rows also often have only the prose cell, but they are long
+        ;; and/or punctuated.
+        heading-row? (fn [row]
+                       (let [c0 (str/trim (str (first row)))]
+                         (and (= 1 (count (filter seq row)))
+                              (<= (count c0) 40)
+                              (re-matches #"[A-Z][^.!?,;:]*" c0))))
+        block (->> rows
+                   (drop-while (complement title-row?))
+                   (take-while (fn [row]
+                                 (or (title-row? row)
+                                     (not (heading-row? row)))))
+                   (rest))
+        ;; skill tokens: standalone in c1 or trailing the prose cell
+        row-tokens (fn [row]
+                     (let [c0 (str (first row))
+                           c1 (str/trim (or (second row) ""))]
+                       (keep identity
+                             [(when (re-matches skill-token-re c1) c1)
+                              (some-> (re-find (re-pattern (str "(" skill-token-re ")\\s*$")) c0)
+                                      second)])))
+        cue-row? (fn [row] (some #(str/includes? (str %) "Quick Skills") row))
+        cue-idx (some (fn [[i row]] (when (cue-row? row) i))
+                      (map-indexed vector block))
+        tokens (mapcat row-tokens block)
+        tokens-before (mapcat row-tokens (take (or cue-idx (count block)) block))
+        tokens-after (mapcat row-tokens (drop (or cue-idx (count block)) block))
+        ;; sequence-driven growth/learning: growth rows arrive 1-8,
+        ;; learning 1-6, each row contributing at most one of each.
+        ;; A learning value missing from its column fused into the prose
+        ;; cell as a leading skill name.
+        step (fn [rows g l growth learning]
+              (if (empty? rows)
+                [(into (sorted-map) growth) (into (sorted-map) learning)]
+                (let [row (first rows)
+                      c0 (str (first row))
+                      [pairs orphans] (block-cells row)
+                      [gpair lpair] (if (>= (count pairs) 2)
+                                      [(first pairs) (second pairs)]
+                                      [(first pairs) nil])
+                      growth' (if (and gpair (= g (gpair 0)) (gpair 1))
+                                (conj growth [g (gpair 1)])
+                                growth)
+                      g' (if (and gpair (= g (gpair 0))) (inc g) g)
+                      lval (cond
+                             (and lpair (lpair 1)) (lpair 1)
+                             lpair (leading-skill c0)
+                             (seq orphans) (first orphans)
+                             :else nil)
+                      ;; once learning is complete (6), nothing is a
+                      ;; learning value anymore
+                      lval (if (<= l 6) lval nil)
+                      learning' (if lval (conj learning [l lval]) learning)
+                      l' (if lval (inc l) l)]
+                  (recur (rest rows) g' l' growth' learning'))))
+        [growth learning] (step block 1 1 [] [])
+        free-skill (first tokens-before)
+        quick-skills (vec tokens-after)]
+    (when (or (not= 8 (count growth)) (not= 6 (count learning))
+              (nil? free-skill) (not= 3 (count quick-skills)))
+      (throw (ex-info "Background block did not parse completely"
+                      {:title title
+                       :growth-count (count growth)
+                       :learning-count (count learning)
+                       :free-skill free-skill
+                       :quick-skills (count quick-skills)})))
+    {:free-skill free-skill
+     :quick-skills quick-skills
+     :growth growth
+     :learning learning}))
+
+(defn backgrounds
+  "The full d20 background table, joined with each background's detail
+   section: [{:roll 1 :die \"d20\" :title \"Barbarian\"
+              :blurb \"born of a primitive world\"
+              :free-skill \"Survive-0\"
+              :quick-skills [\"Survive-0\" \"Notice-0\" \"Any Combat-0\"]
+              :growth {1 \"+1 Any Stat\" ...} ; d8, 8 entries
+              :learning {1 \"Any Combat\" ...}}]   ; d6, 6 entries
+   Ordered by roll. Growth is d8 and Learning d6 — the printed header
+   fuses ambiguously but the data doesn't. Throws if any block fails
+   to parse completely (the PDF is a fixed artifact; partial data is a
+   bug, not a variant). Pure content — rolling is the dice roller's job."
+  [conn]
+  (mapv (fn [{:keys [title] :as entry}]
+          (merge entry {:die "d20"} (background-block conn title)))
+        (background-d20-list conn)))
 
 (defn classes
   "The character class names (Expert, Psychic, Warrior, Adventurer)."
