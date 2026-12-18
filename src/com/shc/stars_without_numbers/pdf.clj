@@ -8,11 +8,12 @@
            [technology.tabula ObjectExtractor]
            [technology.tabula.extractors BasicExtractionAlgorithm SpreadsheetExtractionAlgorithm]))
 
-(def pdf-url (io/resource "shared/StarsWithoutNumberRevised-FreeEdition-122917.pdf"))
-
-(def pdf (Loader/loadPDF (.readAllBytes (io/input-stream pdf-url))))
-
-(def root (.getDocumentOutline (.getDocumentCatalog pdf)))
+(defn load-pdf
+  "Open the rulebook PDF as a PDDocument. Caller owns the lifecycle:
+   (.close doc) when done — the document is not held open by this ns."
+  []
+  (Loader/loadPDF (.readAllBytes (io/input-stream
+                                  (io/resource "shared/StarsWithoutNumberRevised-FreeEdition-122917.pdf")))))
 
 (defprotocol Outline->data
   (->data [node doc]))
