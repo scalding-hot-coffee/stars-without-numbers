@@ -13,57 +13,71 @@
   (inc (rand-int sides)))
 
 (defn roll-dice
-  "Roll count dice, each with sides number of sides"
-  [count sides]
-  (repeatedly count #(roll-die sides)))
+  "Roll `n` dice, each with `sides` number of sides"
+  [n sides]
+  (repeatedly n #(roll-die sides)))
 
 (defn roll-neo-dice
-  "Roll neo dice where each digit represents a separate die"
+  "Roll neo dice where each digit represents a separate die, the results
+   concatenated (e.g. d66 -> two d6 rolls read as 11..66)."
   [sides]
-  (let [digits (map #(Integer/parseInt (str %)) (str sides))
-        rolls (map roll-die digits)]
-    (Integer/parseInt (apply str rolls))))
+  (let [digits (map #(Integer/parseInt (str %)) (str sides))]
+    (when (some zero? digits)
+      (throw (ex-info "Neo dice notation contains a zero digit"
+                      {:notation (str "d" sides)})))
+    (Integer/parseInt (apply str (map roll-die digits)))))
 
-(defn- evaluate-ast-internal
-  "Internal function to handle mutually recursive AST evaluation.
-   `env` maps variable names (strings, e.g. \"L\" \"HCL\" \"Tier\") to numeric values."
+(defn- evaluate-ast
+  "Evaluate a parsed dice AST.
+
+   Returns [value rolls], where `value` is the numeric result of the
+   expression and `rolls` is a flat vector of every individual die roll
+   made while evaluating it, in evaluation order. Multi-dice terms
+   contribute their per-die results (summed into the value), so
+   `roll` returns value and `roll-individual` returns rolls.
+
+   `env` maps variable names (strings, e.g. \"L\" \"HCL\" \"Tier\") to
+   numeric values."
   [ast env]
-  (letfn [(evaluate-bracket-array [dice-list-ast]
-            (let [terms (filter #(not (and (vector? %) (= :ws (first %))))
-                                (rest dice-list-ast))]
-              (flatten (map evaluate-dice-ast terms))))
+  (letfn [(combine [[v1 r1] op [v2 r2]]
+            [(case (first op)
+               :plus  (+ v1 v2)
+               :minus (- v1 v2)
+               :times (* v1 v2))
+             (into r1 r2)])
 
           (fold-ops [operands+operators]
-            ;; children are (operand (operator operand)*); ws is hidden so no filtering needed
-            (loop [result (evaluate-dice-ast (first operands+operators))
+            ;; children are (operand (operator operand)*)
+            (loop [acc (ev (first operands+operators))
                    remaining (rest operands+operators)]
               (if (empty? remaining)
-                result
-                (let [operator (first remaining)
-                      operand (second remaining)]
-                  (recur (case (first operator)
-                           :plus  (+ result (evaluate-dice-ast operand))
-                           :minus (- result (evaluate-dice-ast operand))
-                           :times (* result (evaluate-dice-ast operand)))
-                         (drop 2 remaining))))))
+                acc
+                (recur (combine acc (first remaining) (ev (second remaining)))
+                       (drop 2 remaining)))))
 
-          (evaluate-dice-ast [ast]
+          (ev [ast]
             (case (first ast)
               :expr (fold-ops (rest ast))            ; + / - level
               :term (fold-ops (rest ast))            ; * / x level (binds tighter)
-              :factor (evaluate-dice-ast (second ast))
-              :paren (evaluate-dice-ast (second ast))
+              :factor (ev (second ast))
+              :paren (ev (second ast))
               :variable (let [vname (second ast)]
                           (if (contains? env vname)
-                            (get env vname)
+                            [(get env vname) []]
                             (throw (ex-info "Unbound dice variable"
                                             {:variable vname
                                              :available (vec (keys env))}))))
-              :bracket-array (evaluate-bracket-array (second ast))
+              :bracket-array (let [factors (filter vector? (rest (second ast)))
+                                   terms (map ev factors)
+                                   terms (map ev factors)
+                                   value (vec (flatten (map first terms)))
+                                   rolls (into [] (mapcat second) terms)]
+                              [value rolls])
               :individual-dice (let [dice-parts (rest ast)
                                      num-dice (Integer/parseInt (second (first dice-parts)))
-                                     sides (Integer/parseInt (second (second dice-parts)))]
-                                 (roll-dice num-dice sides))
+                                     sides (Integer/parseInt (second (second dice-parts)))
+                                     rolls (vec (roll-dice num-dice sides))]
+                                 [(apply + rolls) rolls])
               :dice (let [dice-parts (rest ast)
                           num-dice (if (= (count dice-parts) 1)
                                      1
@@ -71,22 +85,25 @@
                           sides (Integer/parseInt (second (last dice-parts)))
                           dice-notation (str "d" sides)]
                       (if (and (= num-dice 1) (contains? *neo-dice-notations* dice-notation))
-                        (roll-neo-dice sides)
-                        (apply + (roll-dice num-dice sides))))
-              :number (Integer/parseInt (second ast))))]
-    (evaluate-dice-ast ast)))
+                        [(roll-neo-dice sides) []]
+                        (let [rolls (vec (roll-dice num-dice sides))]
+                          [(apply + rolls) rolls])))
+              :number [(Integer/parseInt (second ast)) []]))]
+    (ev ast)))
 
 (defn parse-dice-expression
   "Parse a dice expression string and return the AST"
   [expr]
   (dice-grammar (str/trim expr)))
 
-(defn evaluate-dice-ast
-  "Evaluate a parsed dice AST and return the result.
-   `env` (optional) maps variable names to numbers, e.g. {\"L\" 3 \"HCL\" 5}.
-   An unbound variable throws."
-  ([ast] (evaluate-dice-ast ast {}))
-  ([ast env] (evaluate-ast-internal ast env)))
+(defn- eval-or-throw
+  "Parse and evaluate `dice-expr` under `env`; throws on parse failure."
+  [dice-expr env]
+  (let [parsed (parse-dice-expression dice-expr)]
+    (if (insta/failure? parsed)
+      (throw (ex-info "Invalid dice expression" {:expression dice-expr
+                                                 :error parsed}))
+      (evaluate-ast parsed env))))
 
 (defn roll
   "Main function to roll dice from a dice notation string.
@@ -95,21 +112,13 @@
    \"(2d6+HCL)x(2d6+HCL)\")."
   ([dice-expr] (roll dice-expr {}))
   ([dice-expr env]
-   (let [parsed (parse-dice-expression dice-expr)]
-     (if (insta/failure? parsed)
-       (throw (ex-info "Invalid dice expression" {:expression dice-expr
-                                                  :error parsed}))
-       (evaluate-dice-ast parsed env)))))
+   (first (eval-or-throw dice-expr env))))
 
 (defn roll-individual
-  "Roll dice and return individual results as an array. `env` as in `roll`."
+  "Roll dice and return every individual die result as a vector, in roll
+   order — e.g. \"2d6\" -> [3 5], \"d6+1d4\" -> [3 2], \"2Xd6\" -> [3 5 1 4].
+   `env` as in `roll`."
   ([dice-expr] (roll-individual dice-expr {}))
   ([dice-expr env]
-   (let [parsed (parse-dice-expression dice-expr)]
-     (if (insta/failure? parsed)
-       (throw (ex-info "Invalid dice expression" {:expression dice-expr
-                                                  :error parsed}))
-       (let [result (evaluate-dice-ast parsed env)]
-         (if (sequential? result)
-           (vec result)
-           [result]))))))
+   (let [[_ rolls] (eval-or-throw dice-expr env)]
+     (vec rolls))))

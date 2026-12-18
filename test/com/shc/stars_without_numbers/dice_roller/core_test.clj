@@ -74,3 +74,43 @@
     (is (<= 1 (dr/roll "d6") 6)))
   (testing "HCL (no 'd') parses as a variable"
     (is (= 4 (dr/roll "HCL" {"HCL" 4})))))
+
+;; ---- individual-dice (NXdM) and bracket arrays ----
+
+(deftest individual-dice-notation
+  (testing "NXdM rolls N dice of M sides, kept individually"
+    (is (= 3 (count (dr/roll-individual "3Xd6"))))
+    (is (= 2 (count (dr/roll-individual "2Xd6"))))
+    (is (every? #(<= 1 % 6) (dr/roll-individual "4Xd6"))))
+  (testing "lowercase x is accepted as the NXdM separator"
+    (is (= 3 (count (dr/roll-individual "3xd6")))))
+  (testing "NXdM as a term contributes to the expression value"
+    (is (range-holds? "2Xd6+1" 3 13))))
+
+(deftest bracket-arrays
+  (testing "bracket array yields individual results in roll order"
+    (is (= 4 (count (dr/roll-individual "{2d6 2d4}"))))
+    (every? #(<= 1 % 6) (dr/roll-individual "{3d6 d6}")))
+  (testing "bracket value is the flattened term values (legacy shape)"
+    (is (= 2 (count (dr/roll "{2d6 2d4}"))))
+    (is (every? #(<= 2 % 12) (dr/roll "{2d6 2d4}")))))
+
+;; ---- roll-individual returns every die, not aggregate sums ----
+
+(deftest roll-individual-contract
+  (testing "2d6 yields two individual results, not the sum"
+    (is (= 2 (count (dr/roll-individual "2d6"))))
+    (every? #(<= 1 % 6) (dr/roll-individual "2d6")))
+  (testing "mixed expression collects all dice in roll order"
+    (is (= 3 (count (dr/roll-individual "2d6+1d4"))))
+    (is (= 1 (count (dr/roll-individual "d6"))))
+    (is (= 0 (count (dr/roll-individual "L" {"L" 5}))))
+    (is (every? #(<= 1 % 6) (dr/roll-individual "2d6+1d4")))))
+
+;; ---- neo dice guards ----
+
+(deftest neo-dice-edge-cases
+  (testing "zero digit in neo notation throws a clear error"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"zero digit"
+                          (binding [dr/*neo-dice-notations* #{"d60"}]
+                            (dr/roll "d60"))))))
