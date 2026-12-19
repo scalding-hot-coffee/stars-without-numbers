@@ -4,8 +4,8 @@
 ;; The schema-versioned target leaves older/open caches at their old paths.
 (require '[clojure.java.io :as io]
          '[clojure.edn :as edn]
-         '[com.shc.stars-without-numbers.pdf :as pdf]
-         '[com.shc.stars-without-numbers.pdf.graph :as graph]
+         '[com.shc.pdf-extraction.pdf :as pdf]
+         '[com.shc.pdf-extraction.pdf.graph :as graph]
          '[com.shc.stars-without-numbers.db :as book]
          '[datalevin.core :as d])
 

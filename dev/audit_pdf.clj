@@ -3,8 +3,8 @@
 ;; Reads the default rulebook; never changes the database. Default report is
 ;; under gitignored data/. Inferred tables are candidates, not semantic truth.
 (require '[clojure.java.io :as io]
-         '[com.shc.stars-without-numbers.pdf :as pdf]
-         '[com.shc.stars-without-numbers.pdf.layout :as layout])
+         '[com.shc.pdf-extraction.pdf :as pdf]
+         '[com.shc.pdf-extraction.pdf.layout :as layout])
 
 (defn audit-page [doc idx]
   (try

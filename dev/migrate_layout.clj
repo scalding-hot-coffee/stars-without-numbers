@@ -3,7 +3,7 @@
 ;; Or supply zero-based PDF page indices. Makes a consistent database backup,
 ;; reports progress per page, and verifies completion before reporting success.
 (require '[clojure.java.io :as io]
-         '[com.shc.stars-without-numbers.pdf :as pdf]
+         '[com.shc.pdf-extraction.pdf :as pdf]
          '[com.shc.stars-without-numbers.db :as db]
          '[datalevin.core :as d])
 

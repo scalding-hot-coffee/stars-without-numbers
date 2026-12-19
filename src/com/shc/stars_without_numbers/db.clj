@@ -1,7 +1,7 @@
 (ns com.shc.stars-without-numbers.db
   "Load layer of an ELT pipeline over the rulebook PDF.
 
-   Extract   -> com.shc.stars-without-numbers.pdf (outline, text, positioned evidence)
+   Extract   -> com.shc.pdf-extraction.pdf (outline, text, positioned evidence)
    Load      -> this namespace, chapter by chapter, as raw data
    Transform -> later, via queries against the loaded tree — nothing here
                 interprets, cleans or shapes content.
@@ -18,15 +18,16 @@
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [clojure.java.io :as io]
-            [com.shc.stars-without-numbers.pdf :as pdf]
-            [com.shc.stars-without-numbers.pdf.layout :as layout]
-            [com.shc.stars-without-numbers.pdf.graph :as graph]
+            [com.shc.pdf-extraction.pdf :as pdf]
+            [com.shc.pdf-extraction.pdf.layout :as layout]
+            [com.shc.pdf-extraction.pdf.graph :as graph]
             [datalevin.core :as d]))
 
 (def project-root
   "The project root, derived from the classpath (resources dir), so the
-   db path never depends on the REPL's working directory."
-  (delay (-> (io/resource "shared/dice-grammar.bnf")
+   db path never depends on the REPL's working directory. Uses the rulebook
+   PDF, which lives in this project — not the dice-roller's grammar."
+  (delay (-> (io/resource "shared/StarsWithoutNumberRevised-FreeEdition-122917.pdf")
              io/as-file
              .getParentFile        ; shared/
              .getParentFile        ; resources/

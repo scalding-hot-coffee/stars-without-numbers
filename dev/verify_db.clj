@@ -3,8 +3,8 @@
 ;; Requires a complete cache: PDF extraction is explicitly disabled.
 (require '[datalevin.core :as d]
          '[com.shc.stars-without-numbers.db :as book]
-         '[com.shc.stars-without-numbers.pdf :as pdf]
-         '[com.shc.stars-without-numbers.pdf.graph :as graph]
+         '[com.shc.pdf-extraction.pdf :as pdf]
+         '[com.shc.pdf-extraction.pdf.graph :as graph]
          '[com.shc.stars-without-numbers.chapters :as chapters])
 (let [conn (with-redefs [pdf/load-pdf (fn [& _] (throw (ex-info "Cache unexpectedly rebuilt" {})))]
              (book/ensure-loaded!))]
