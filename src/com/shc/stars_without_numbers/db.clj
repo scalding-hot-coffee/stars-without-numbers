@@ -231,6 +231,35 @@
             [])
           entity)))
 
+(defn- save-images!
+  "Write image bytes from the layout evidence to files relative to the db.
+   Returns the layout with :image-path and :image-format replacing :bytes
+   on each image entry. File names are page-indexed; same-source rebuilds
+   produce the same paths, making image replacement idempotent."
+  [evidence page-number]
+  (let [images (get-in evidence [:graphics :images])
+        dir (io/file @project-root "data" (str "swn-v" graph/version) "images")]
+    (if (empty? images)
+      evidence
+      (do
+        (.mkdirs dir)
+        (assoc-in evidence [:graphics :images]
+                  (mapv (fn [idx image]
+                          (if-let [bytes (:bytes image)]
+                            (let [image-format (or (:format image) "png")
+                                  filename (format "page_%d_image_%d.%s"
+                                                   page-number idx image-format)
+                                  file (io/file dir filename)]
+                              (with-open [out (io/output-stream file)]
+                                (.write out bytes))
+                              (-> image
+                                  (dissoc :bytes)
+                                  (assoc :image-path (str "images/" filename)
+                                         :image-format image-format)))
+                            image))
+                        (range)
+                        images))))))
+
 (defn- write-page!
   "Commit a recursive page graph in dependency order. Completion is explicit;
    replacement removes obsolete owned content and metadata, never shared fonts."
@@ -273,8 +302,9 @@
              :let [old (when resume? (d/entity (d/db conn) [:page/number idx]))]
              :when (not (and (:page/extraction-complete old)
                              (= graph/version (:page/extraction-version old))))]
-       (let [data (pdf/->data (.getPage doc idx) doc)]
-         (write-page! conn (:layout data)
+       (let [data (pdf/->data (.getPage doc idx) doc)
+             evidence (save-images! (:layout data) idx)]
+         (write-page! conn evidence
                       {:page/text (:text data) :page/chapter [:chapter/title title]})))
      {:title title :sections (count flat) :pages (- end-page start-page)})))
 
@@ -303,7 +333,7 @@
                          {:page-index idx}))))
      (let [document (record-document! conn doc source)]
        (doseq [idx indices]
-         (write-page! conn (layout/->layout (.getPage doc idx) doc)
+         (write-page! conn (save-images! (layout/->layout (.getPage doc idx) doc) idx)
                       {:page/document document})))
      {:pages (count indices)})))
 
