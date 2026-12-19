@@ -133,19 +133,7 @@
          (mapv #(page db %))
          (remove nil?)
          vec)))
-(comment
-  
-  (def conn (db/ensure-loaded!))
 
-  (def db (d/db conn))
-
-  (titles db)
-
-  (pages db "Systems")
-
-  ;; datalevin rejects a literal fn as a clause call head, so the inline
-  ;; anonymous fn rides in via : instead
-  )
 (defn chapter-text
   "Raw stripper text of every page in the chapter, joined in page order."
   [db title]
@@ -172,8 +160,36 @@
 ;; Choosing a Background / Character Classes / Choosing a Focus /
 ;; Final Touches / Equipment Packages / Quick Character Creation.
 ;; Parsers for everything before the backgrounds are still to come.
+(comment
+  
+  (def conn (db/ensure-loaded!))
 
-(def ^:private background-list-key "Character Creation/Choosing a Background")
+  (def db (d/db conn))
+
+  (titles db)
+
+  (pages db "Systems")
+  (d/q '[:find ?a
+         :where
+        [?a :db/valueType :db/type.ref]
+         [?pe ?a ?e]
+         [?e :section/key "Character Creation/Choosing a Background"]
+
+         ] db)
+  ;; datalevin rejects a literal fn as a clause call head, so the inline
+  ;; anonymous fn rides in via : instead
+  )
+(defn- background-list-key
+  "The Choosing a Background section key, from the db — single-attribute
+   query + entity navigation on purpose (multi-attribute joins on one
+   entity hit the Datalevin stale join quirk)."
+  [db]
+  (->> (d/q '[:find ?e .
+              :in $ ?t
+              :where [?e :section/title ?t]]
+            db "Choosing a Background")
+       (d/entity db)
+       :section/key))
 
 (def ^:private skill-token-re
   "A background skill entry like \"Talk-0\", \"Any Combat-0\" or the
@@ -206,7 +222,7 @@
   "The d20 background table (Choosing a Background, first page):
    [{:roll 1 :title \"Barbarian\" :blurb \"born of a primitive world\"}]."
   [db]
-  (->> (take 1 (section-pages db background-list-key))
+  (->> (take 1 (section-pages db (background-list-key db)))
        (mapcat :page/basic-tables)
        (mapcat identity)
        (keep (fn [[c0 entry]]
@@ -373,7 +389,7 @@
   [db]
   (mapv (fn [{:keys [title] :as entry}]
           (merge entry {:die "d20"}
-                 (background-block (section db (str background-list-key "/" title)))))
+                 (background-block (section db (str (background-list-key db) "/" title)))))
         (background-d20-list db)))
 
 (defn classes
