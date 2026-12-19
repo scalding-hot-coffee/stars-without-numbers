@@ -28,9 +28,7 @@
 ;;; generic queries ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (defn all-chapters
-  "All chapter entities, in book order. Single-attribute query + pull on
-   purpose: multi-attribute joins on one entity hit the Datalevin stale
-   join quirk (see db.clj)."
+  "All chapter entities, in book order."
   [db]
   (->> (d/q '[:find [?e ...]
               :where [?e :chapter/title _]]
@@ -43,10 +41,10 @@
    :chapter/synthetic :chapter/start-page :chapter/end-page}. Nil if the
    chapter is not loaded."
   [db title]
-  (when-let [e  (d/q '[:find ?e .
-                              :in $ ?t
-                              :where [?e :chapter/title ?t]]
-                            db title)]
+  (when-let [e (d/q '[:find ?e .
+                     :in $ ?t
+                     :where [?e :chapter/title ?t]]
+                   db title)]
     (d/entity db e)))
 
 
@@ -90,20 +88,21 @@
 (defn section
   "The section entity at `key`, or nil."
   [db key]
-  (when-let [e (first (d/q '[:find [?e ...]
-                             :in $ ?k
-                             :where [?e :section/key ?k]]
-                           db key))]
+  (when-let [e (d/q '[:find ?e .
+                     :in $ ?k
+                     :where [?e :section/key ?k]]
+                   db key)]
     (d/entity db e)))
 
 (defn page
-  "One raw page entity by 0-based PDF index: {:page/number :page/text
-   :page/basic-tables :page/spreadsheet-tables :page/chapter}."
+  "One page entity by 0-based PDF index, or nil. Includes raw text,
+   legacy Tabula tables, chapter ref, and (when enriched) :page/layout
+   and :page/document."
   [db n]
-  (when-let [e (first (d/q '[:find [?e ...]
-                             :in $ ?n
-                             :where [?e :page/number ?n]]
-                           db n))]
+  (when-let [e (d/q '[:find ?e .
+                     :in $ ?n
+                     :where [?e :page/number ?n]]
+                   db n)]
     (d/entity db e)))
 
 (defn pages
@@ -125,8 +124,10 @@
        db title))
 
 (defn section-pages
-  "Pages inside the section's [start end) range. NB: the last page of a
-   section can be shared with the next one (sections start mid-page)."
+  "Pages inside the stored section's [start end) range. This is a page
+   range, not an exact content slice: adjacent sections can share a page,
+   and equal start/end indices yield no pages. Use page for the section's
+   start page when inspecting a section that shares its page."
   [db key]
   (when-let [{:keys [section/start-page section/end-page]} (section db key)]
     (->> (range start-page end-page)
@@ -145,14 +146,30 @@
   (:page/text (page db n)))
 
 (defn basic-tables
-  "Raw tabula basic-extraction tables of one page: [[[cell]]]."
+  "Legacy whole-page Tabula basic extraction: [[[cell]]]. May merge
+   separate tables and prose; use page-tables for layout-derived candidates."
   [db n]
   (:page/basic-tables (page db n)))
 
 (defn spreadsheet-tables
-  "Raw tabula spreadsheet-extraction tables of one page: [[[cell]]]."
+  "Legacy Tabula spreadsheet extraction: [[[cell]]]. May mistake shaded
+   rows for separate tables and omit white rows; retained as raw evidence."
   [db n]
   (:page/spreadsheet-tables (page db n)))
+
+(defn page-layout
+  "Positioned text, graphics and inferred table evidence for a cached page.
+   Nil when absent or not yet enriched; this query never reparses the PDF."
+  [db n]
+  (:page/layout (page db n)))
+
+(defn page-tables
+  "Layout-derived table candidates of one cached page. Each has :header,
+   :rows, :bounds and :evidence. Cells have :text, :lines and :glyph-ids;
+   :header-status distinguishes inference from a missing header.
+   Nil means layout is unavailable; [] means no candidates were detected."
+  [db n]
+  (:tables (page-layout db n)))
 
 ;;; Character Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -168,28 +185,22 @@
 
   (titles db)
 
-  (pages db "Systems")
-  (d/q '[:find ?a
-         :where
-        [?a :db/valueType :db/type.ref]
-         [?pe ?a ?e]
-         [?e :section/key "Character Creation/Choosing a Background"]
 
+  (d/q '[:find ?st .
+         :where
+         [?c :chapter/title "Character Creation"]
+         [?e :section/chapter ?c]
+         [?e :section/title "Attributes"]
+         [?e :section/start-page ?sp]
+         [?p :page/number ?sp]
+         [?p :page/spreadsheet-tables ?st]
          ] db)
   ;; datalevin rejects a literal fn as a clause call head, so the inline
   ;; anonymous fn rides in via : instead
   )
-(defn- background-list-key
-  "The Choosing a Background section key, from the db — single-attribute
-   query + entity navigation on purpose (multi-attribute joins on one
-   entity hit the Datalevin stale join quirk)."
-  [db]
-  (->> (d/q '[:find ?e .
-              :in $ ?t
-              :where [?e :section/title ?t]]
-            db "Choosing a Background")
-       (d/entity db)
-       :section/key))
+;; => nil
+
+(def ^:private background-list-key "Character Creation/Choosing a Background")
 
 (def ^:private skill-token-re
   "A background skill entry like \"Talk-0\", \"Any Combat-0\" or the
@@ -222,7 +233,7 @@
   "The d20 background table (Choosing a Background, first page):
    [{:roll 1 :title \"Barbarian\" :blurb \"born of a primitive world\"}]."
   [db]
-  (->> (take 1 (section-pages db (background-list-key db)))
+  (->> (take 1 (section-pages db background-list-key))
        (mapcat :page/basic-tables)
        (mapcat identity)
        (keep (fn [[c0 entry]]
@@ -389,7 +400,7 @@
   [db]
   (mapv (fn [{:keys [title] :as entry}]
           (merge entry {:die "d20"}
-                 (background-block (section db (str (background-list-key db) "/" title)))))
+                 (background-block (section db (str background-list-key "/" title)))))
         (background-d20-list db)))
 
 (defn classes

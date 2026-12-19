@@ -1,13 +1,9 @@
 {:paths ["src" "resources"]
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
-        org.apache.pdfbox/pdfbox {:mvn/version "3.0.7"}
-        technology.tabula/tabula {:mvn/version "1.0.5"
-                                  ;; tabula is built against pdfbox 2.0.24 but
-                                  ;; runs fine against the pdfbox 3.x API subset
-                                  ;; we use (extract-tables/ObjectExtractor).
-                                  ;; Exclude so only the 3.x jar we pin below is
-                                  ;; ever on the classpath.
-                                  :exclusions [org.apache.pdfbox/pdfbox]}
+        ;; Tabula 1.0.5 requires PDFBox 2.x. Its region detector calls
+        ;; PDFStreamParser.parse()V, which is binary-incompatible with 3.x.
+        org.apache.pdfbox/pdfbox {:mvn/version "2.0.37"}
+        technology.tabula/tabula {:mvn/version "1.0.5"}
         datalevin/datalevin {:mvn/version "1.2.12"}
         instaparse/instaparse {:mvn/version "1.5.0"}}
 

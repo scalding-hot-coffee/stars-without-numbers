@@ -90,6 +90,17 @@
    :page/spreadsheet-tables {:db/valueType :db.type/idoc
                              :db/cardinality :db.cardinality/one}
 
+   ;; Layout evidence is additive: legacy text/tabula fields remain intact.
+   :page/layout         {:db/valueType :db.type/idoc
+                         :db/cardinality :db.cardinality/one}
+   :page/document       {:db/valueType :db.type/ref
+                         :db/cardinality :db.cardinality/one}
+   :document/sha256      {:db/valueType :db.type/string
+                         :db/unique :db.unique/identity
+                         :db/cardinality :db.cardinality/one}
+   :document/info        {:db/valueType :db.type/idoc
+                         :db/cardinality :db.cardinality/one}
+
    ;; transform layer: parsed Character Creation backgrounds
    ;; (see transform.clj — upserted idempotently, keyed on identity)
    :background/roll        {:db/valueType :db.type/long
@@ -214,6 +225,7 @@
   {:page/number idx
    :page/chapter [:chapter/title chapter-title]
    :page/text (pdf/page-text doc idx)
+   :page/layout (pdf/page-layout doc idx)
    :page/basic-tables (pdf/extract-tables doc idx)
    :page/spreadsheet-tables (pdf/extract-tables doc idx
                                                 (SpreadsheetExtractionAlgorithm.))})
@@ -236,11 +248,44 @@
       (d/transact! conn [(page-tx doc title idx)]))
     {:title title :sections (count flat) :pages (- end-page start-page)}))
 
+(defn- record-document!
+  [conn doc source]
+  (let [info (pdf/document-info doc source)]
+    (d/transact! conn [{:document/sha256 (:sha256 info) :document/info info}])
+    [:document/sha256 (:sha256 info)]))
+
+(defn load-layout!
+  "Add/refresh layout evidence on existing page entities, without repeating
+   the original extract/load pipeline. `indices` are 0-based PDF pages.
+   Only :page/layout and source provenance are written; old data is retained.
+   `source` must be the file/URL from which `doc` was opened.
+   This is explicit: ensure-loaded! never silently rebuilds the cache."
+  ([conn doc indices] (load-layout! conn doc (pdf/book-source) indices))
+  ([conn doc source indices]
+   (let [indices (vec indices)]
+     (doseq [idx indices]
+       (when-not (and (integer? idx) (<= 0 idx) (< idx (.getNumberOfPages doc))
+                      (d/q '[:find ?e . :in $ ?n :where [?e :page/number ?n]]
+                           (d/db conn) idx))
+         (throw (ex-info "Layout enrichment requires an existing, valid page"
+                         {:page-index idx}))))
+     (let [document (record-document! conn doc source)]
+       (doseq [idx indices]
+         (d/transact! conn [{:page/number idx :page/document document
+                             :page/layout (pdf/page-layout doc idx)}])))
+     {:pages (count indices)})))
+
 (defn load-book!
-  "Load every chapter into an open conn. Returns per-chapter load results.
-   Idempotent; drive from a REPL or script."
-  [conn doc]
-  (mapv #(load-chapter! conn doc %) (book-chapters doc)))
+  "Load every chapter, including layout evidence and source provenance.
+   Returns per-chapter load results. Supply source when doc is not the default
+   rulebook. Idempotent; drive explicitly from a REPL or script."
+  ([conn doc] (load-book! conn doc (pdf/book-source)))
+  ([conn doc source]
+   (let [document (record-document! conn doc source)
+         results (mapv #(load-chapter! conn doc %) (book-chapters doc))]
+     (d/transact! conn (mapv (fn [idx] {:page/number idx :page/document document})
+                            (range (.getNumberOfPages doc))))
+     results)))
 
 (defn ensure-loaded!
   "Open a conn (default db-path) and load the book into it ONLY if it is
