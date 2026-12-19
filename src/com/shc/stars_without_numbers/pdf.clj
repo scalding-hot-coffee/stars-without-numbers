@@ -2,10 +2,10 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.shc.stars-without-numbers.pdf.layout :as layout])
-  (:import [org.apache.pdfbox.pdmodel PDDocument PDDocumentCatalog PDPage]
+  (:import [org.apache.pdfbox.pdmodel PDDocument PDPage]
            [org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline PDDocumentOutline PDOutlineItem]
            [org.apache.pdfbox.text PDFTextStripper]
-           [technology.tabula ObjectExtractor Table RectangularTextContainer]
+           [technology.tabula ObjectExtractor Page Table RectangularTextContainer]
            [technology.tabula.extractors BasicExtractionAlgorithm SpreadsheetExtractionAlgorithm]
            [java.security MessageDigest DigestInputStream]))
 
@@ -41,39 +41,11 @@
                                 (when-let [v (.getCustomMetadataValue info k)] [k v])))
                      (.getMetadataKeys info))}))
 
-(defn page-layout
-  "Positioned text, drawing evidence and inferred tables with headers.
-   Legacy tabula tables remain available separately via extract-tables."
-  [doc idx]
-  (layout/page-layout doc idx))
-
 (defprotocol Outline->data
+  "Recursively extract PDF content. A document yields its outline tree;
+   a page yields {:page-index :text :basic-tables :spreadsheet-tables :layout}.
+   Extraction lives here; the loader only assigns database attributes/refs."
   (->data [node doc]))
-
-(defn extract-tables
-  "All tables on a single PDF page (0-based `idx`) as raw data:
-   a vector of tables, each a vector of rows, each a vector of trimmed
-   cell strings — [[[cell]]]. Uses the given tabula extraction algorithm
-   instance; defaults to the basic algorithm. Raw output, no interpretation:
-   prose pages come back as one or two large pseudo-tables, and the two
-   algorithms disagree on real stat tables, so callers that care should
-   extract with both."
-  ([doc idx]
-   (extract-tables doc idx (BasicExtractionAlgorithm.)))
-  ([doc idx algo]
-   (let [page (.extract (ObjectExtractor. doc) (inc idx))] ;; tabula is 1-based
-     (mapv #(->data % doc) (.extract algo page)))))
-
-(defn page-text
-  "Raw text of a single PDF page (0-based `idx`) via PDFTextStripper,
-   sorted by position, independent of tabula's table heuristics. Text-only:
-   not OCR, and not guaranteed complete for arbitrary PDF font encodings."
-  [doc idx]
-  (let [s (doto (PDFTextStripper.)
-            (.setSortByPosition true)
-            (.setStartPage (inc idx))
-            (.setEndPage (inc idx)))]
-    (.getText s doc)))
 
 (extend-protocol Outline->data
   PDDocument
@@ -92,7 +64,22 @@
 
   PDPage
   (->data [node doc]
-    (extract-tables doc (.indexOf (.getPages doc) node)))
+    (let [idx (.indexOf (.getPages doc) node)
+          stripper (doto (PDFTextStripper.)
+                     (.setSortByPosition true)
+                     (.setStartPage (inc idx))
+                     (.setEndPage (inc idx)))]
+      (merge (->data (.extract (ObjectExtractor. doc) (inc idx)) doc)
+             {:page-index idx
+              :text (.getText stripper doc)
+              :layout (layout/->layout node doc)})))
+
+  Page
+  (->data [node doc]
+    {:basic-tables (mapv #(->data % doc)
+                        (.extract (BasicExtractionAlgorithm.) node))
+     :spreadsheet-tables (mapv #(->data % doc)
+                              (.extract (SpreadsheetExtractionAlgorithm.) node))})
 
   Table
   (->data [node doc]
@@ -104,10 +91,3 @@
 
   nil
   (->data [_ _] nil))
-
-(defn chapters
-  "Top-level chapter nodes (PDOutlineItem objects), as a vector.
-   No unpacking happens here - pass any node to ->data when you want
-   it as data. Returns [] if the PDF has no outline."
-  [doc]
-  (vec (some-> doc .getDocumentCatalog .getDocumentOutline .children)))

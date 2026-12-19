@@ -28,8 +28,8 @@
             [clojure.string :as str]
             [clojure.java.io :as io]
             [com.shc.stars-without-numbers.pdf :as pdf]
-            [datalevin.core :as d])
-  (:import [technology.tabula.extractors SpreadsheetExtractionAlgorithm]))
+            [com.shc.stars-without-numbers.pdf.layout :as layout]
+            [datalevin.core :as d]))
 
 (def project-root
   "The project root, derived from the classpath (resources dir), so the
@@ -148,7 +148,7 @@
    before the first top-level outline node become a synthetic
    \"Front Matter\" chapter."
   [doc]
-  (let [parsed (mapv #(pdf/->data % doc) (pdf/chapters doc))
+  (let [parsed (pdf/->data doc doc)
         starts (mapv :page parsed)
         n      (.getNumberOfPages doc)]
     (assert (seq parsed) "PDF outline is empty")
@@ -218,17 +218,16 @@
     parent-key (assoc :section/parent [:section/key parent-key])))
 
 (defn- page-tx
-  "One page as raw data: stripper text plus both tabula extractions.
-   The two algorithms disagree usefully on stat-table pages, so both are
-   kept; transform-time consumers pick per section."
+  "Assign database attributes/refs to a page's recursively extracted data."
   [doc chapter-title idx]
-  {:page/number idx
-   :page/chapter [:chapter/title chapter-title]
-   :page/text (pdf/page-text doc idx)
-   :page/layout (pdf/page-layout doc idx)
-   :page/basic-tables (pdf/extract-tables doc idx)
-   :page/spreadsheet-tables (pdf/extract-tables doc idx
-                                                (SpreadsheetExtractionAlgorithm.))})
+  (let [{:keys [page-index text basic-tables spreadsheet-tables layout]}
+        (pdf/->data (.getPage doc idx) doc)]
+    {:page/number page-index
+     :page/chapter [:chapter/title chapter-title]
+     :page/text text
+     :page/layout layout
+     :page/basic-tables basic-tables
+     :page/spreadsheet-tables spreadsheet-tables}))
 
 (defn load-chapter!
   "Extract and transact ONE chapter: its entity, its section spine, and the
@@ -272,7 +271,7 @@
      (let [document (record-document! conn doc source)]
        (doseq [idx indices]
          (d/transact! conn [{:page/number idx :page/document document
-                             :page/layout (pdf/page-layout doc idx)}])))
+                             :page/layout (layout/->layout (.getPage doc idx) doc)}])))
      {:pages (count indices)})))
 
 (defn load-book!
