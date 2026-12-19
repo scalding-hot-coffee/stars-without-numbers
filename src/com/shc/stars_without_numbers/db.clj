@@ -32,7 +32,9 @@
              .getParentFile        ; resources/
              .getParentFile)))    ; project root
 
-(def db-path (str (io/file @project-root "data" "swn")))
+(def db-path
+  "Versioned cache: rebuilding a new schema never overwrites an open older DB."
+  (str (io/file @project-root "data" (str "swn-v" graph/version))))
 
 (def schema
   (merge
@@ -84,6 +86,11 @@
                          :db/cardinality :db.cardinality/one}
    :document/info        {:db/valueType :db.type/idoc
                          :db/cardinality :db.cardinality/one}
+   :book/key             {:db/valueType :db.type/string :db/unique :db.unique/identity}
+   :book/status          {:db/valueType :db.type/keyword}
+   :book/schema-version  {:db/valueType :db.type/long}
+   :book/page-count      {:db/valueType :db.type/long}
+   :book/document        {:db/valueType :db.type/ref}
 
    ;; transform layer: parsed Character Creation backgrounds
    ;; (see transform.clj — upserted idempotently, keyed on identity)
@@ -116,11 +123,14 @@
   (d/close conn))
 
 (defn loaded?
-  "True when the db holds a loaded book (any chapter entities)."
+  "True only for a fully loaded book in the current schema, not merely a
+   database containing one chapter. In-progress/failed builds are not ready."
   [conn]
-  (pos? (count (d/q '[:find [?e ...]
-                       :where [?e :chapter/title _]]
-                     (d/db conn)))))
+  (let [db (d/db conn) book (d/entity db [:book/key "rulebook"])]
+    (and (= :complete (:book/status book))
+         (= graph/version (:book/schema-version book))
+         (= (:book/page-count book)
+            (count (d/q '[:find [?p ...] :where [?p :page/extraction-complete true]] db))))))
 
 ;; ---------------------------------------------------------------------------
 ;; extraction geometry (structure only — no content interpretation)
@@ -205,9 +215,7 @@
   "Replace, rather than accumulate, this graph node's attributes. Retract
    ref-many values before adding the new set; preserve database system attrs."
   [db entity]
-  (let [identity (if-let [name (:font/name entity)]
-                   [:font/name name]
-                   [:layout/key (:layout/key entity)])
+  (let [identity (graph/identity-ref entity)
         eid (:db/id (d/entity db identity))]
     (conj (if eid
             (into []
@@ -223,59 +231,51 @@
           entity)))
 
 (defn- write-page!
-  "Transact the recursive evidence graph in dependency order. A page is not
-   complete until all batches succeed, obsolete nodes are removed, and legacy
-   blob fields are retracted. A retry uses the same structural identities."
+  "Commit a recursive page graph in dependency order. Completion is explicit;
+   replacement removes obsolete owned content and metadata, never shared fonts."
   [conn evidence attributes]
   (let [[page & nodes] (graph/->tx (graph/->Page evidence) nil)
         old-page (d/entity (d/db conn) [:page/number (:page/number page)])
         old-nodes (when-let [eid (:db/id old-page)]
-                    (d/q '[:find ?e ?key ?kind :in $ ?p %
-                           :where (page-node ?e ?p)
-                           [?e :layout/key ?key] [?e :layout/kind ?kind]]
-                         (d/db conn) eid graph/page-node-rules))
-        keys (set (keep :layout/key nodes))
-        obsolete (remove #(contains? keys (second %)) old-nodes)
-        by-kind (group-by :layout/kind nodes)
-        legacy-retractions (into []
-                                 (keep (fn [a]
-                                         (when-let [v (get old-page a)]
-                                           [:db/retract (:db/id old-page) a v])))
-                                 [:page/layout :page/basic-tables :page/spreadsheet-tables])]
-    (d/transact! conn [(merge page attributes {:page/layout-complete false})])
-    ;; Lookup refs resolve against committed parents, not hoped-for ordering
-    ;; within a transaction. Batch bounded chunks for glyph-heavy pages.
-    (doseq [kind [:font :glyph :graphic :table :column :row :cell]
-            batch (partition-all 500 (distinct (get by-kind kind)))]
-      (d/transact! conn (vec (mapcat #(replacement-tx (d/db conn) %) batch))))
+                    (d/q '[:find ?e ?a ?key :in $ ?p [?a ...] %
+                           :where (page-node ?e ?p) [?e ?a ?key]]
+                         (d/db conn) eid graph/write-order graph/page-node-rules))
+        identities (set (map graph/identity-ref nodes))
+        obsolete (remove #(contains? identities [(nth % 1) (nth % 2)]) old-nodes)
+        by-identity (group-by (comp first graph/identity-ref) nodes)]
+    (d/transact! conn [(merge (dissoc page :page/media-box :page/crop-box) attributes
+                              {:page/extraction-complete false})])
+    (doseq [identity graph/write-order
+            batch (partition-all 2000 (distinct (get by-identity identity)))]
+      (d/transact! conn
+                   (if (seq old-nodes)
+                     (vec (mapcat #(replacement-tx (d/db conn) %) batch))
+                     (vec batch))))
     (d/transact! conn
-                 (into (conj legacy-retractions
-                             {:page/number (:page/number page) :page/layout-complete true})
+                 (into [(merge page attributes {:page/extraction-complete true})]
                        (map (fn [[eid _ _]] [:db/retractEntity eid]))
-                       (sort-by #(get {:cell 0 :row 1 :column 2 :table 3 :glyph 4 :graphic 5}
-                                      (nth % 2) 6)
-                                obsolete)))
+                       (sort-by #(- (.indexOf graph/write-order (nth % 1))) obsolete)))
     {:page (:page/number page) :nodes (count (distinct nodes))}))
 
 (defn load-chapter!
-  "Extract and transact ONE chapter: its entity, its section spine, and the
-   raw content of every page in its [start end) range. Idempotent.
-
-   Sections are transacted depth-by-depth: within one transaction a lookup
-   ref only resolves against already-committed entities, so a child's
-   :section/parent must be committed in an earlier transaction than the
-   child."
-  [conn doc {:keys [title start-page end-page outline] :as chapter}]
-  (let [flat (with-end-pages end-page (flatten-sections title outline))]
-    (d/transact! conn [(chapter-tx chapter)])
-    (doseq [depth (sort (distinct (map :depth flat)))]
-      (d/transact! conn (mapv #(section-tx title %)
-                              (filter #(= depth (:depth %)) flat))))
-    (doseq [idx (range start-page end-page)]
-      (let [data (pdf/->data (.getPage doc idx) doc)]
-        (write-page! conn (:layout data)
-                     {:page/text (:text data) :page/chapter [:chapter/title title]})))
-    {:title title :sections (count flat) :pages (- end-page start-page)}))
+  "Load one chapter's outline, text and page graphs. With :resume? true,
+   skip pages already complete in this extraction version. load-book! checks
+   source identity before enabling resume across the whole book."
+  ([conn doc chapter] (load-chapter! conn doc chapter {}))
+  ([conn doc {:keys [title start-page end-page outline] :as chapter} {:keys [resume?]}]
+   (let [flat (with-end-pages end-page (flatten-sections title outline))]
+     (d/transact! conn [(chapter-tx chapter)])
+     (doseq [depth (sort (distinct (map :depth flat)))]
+       (d/transact! conn (mapv #(section-tx title %)
+                               (filter #(= depth (:depth %)) flat))))
+     (doseq [idx (range start-page end-page)
+             :let [old (when resume? (d/entity (d/db conn) [:page/number idx]))]
+             :when (not (and (:page/extraction-complete old)
+                             (= graph/version (:page/extraction-version old))))]
+       (let [data (pdf/->data (.getPage doc idx) doc)]
+         (write-page! conn (:layout data)
+                      {:page/text (:text data) :page/chapter [:chapter/title title]})))
+     {:title title :sections (count flat) :pages (- end-page start-page)})))
 
 (defn- record-document!
   [conn doc source]
@@ -286,9 +286,9 @@
 (defn load-layout!
   "Add/refresh layout evidence on existing page entities, without repeating
    the original extract/load pipeline. `indices` are 0-based PDF pages.
-   Writes table/row/column/cell/glyph/graphic entities and source provenance;
-   retracts :page/layout and the obsolete Tabula blob fields only on success.
-   Existing text, outline and chapter links remain intact.
+   Writes content, Layout and detection-evidence entities and source provenance.
+   Existing text, outline and chapter links remain intact. This updates the
+   current graph schema; incompatible older caches are kept at their old path.
    `source` must be the file/URL from which `doc` was opened.
    This is explicit: ensure-loaded! never silently rebuilds the cache."
   ([conn doc indices] (load-layout! conn doc (pdf/book-source) indices))
@@ -307,29 +307,59 @@
      {:pages (count indices)})))
 
 (defn load-book!
-  "Load every chapter, including layout evidence and source provenance.
-   Returns per-chapter load results. Supply source when doc is not the default
-   rulebook. Idempotent; drive explicitly from a REPL or script."
-  ([conn doc] (load-book! conn doc (pdf/book-source)))
-  ([conn doc source]
-   (let [document (record-document! conn doc source)
-         results (mapv #(load-chapter! conn doc %) (book-chapters doc))]
-     (d/transact! conn (mapv (fn [idx] {:page/number idx :page/document document})
-                            (range (.getNumberOfPages doc))))
-     results)))
+  "Load the whole book using the production recursive parser/graph writer.
+   Optional {:resume? true} skips completed current-version pages only after
+   verifying the source bytes match the existing build's source."
+  ([conn doc] (load-book! conn doc (pdf/book-source) {}))
+  ([conn doc source] (load-book! conn doc source {}))
+  ([conn doc source {:keys [resume?] :as options}]
+   (let [old (d/entity (d/db conn) [:book/key "rulebook"])
+         old-hash (:document/sha256 (:book/document old))
+         document (record-document! conn doc source)
+         n (.getNumberOfPages doc)]
+     (when (and resume? (nil? old-hash)
+                (or (:book/status old)
+                    (seq (d/q '[:find [?p ...]
+                                :where [?p :page/extraction-complete true]] (d/db conn)))))
+       (throw (ex-info "Cannot resume pages without a recorded book source" {})))
+     (when (and resume? old-hash
+                (or (not= old-hash (second document))
+                    (not= graph/version (:book/schema-version old))))
+       (throw (ex-info "Cannot resume a different source or extraction version"
+                       {:expected-source old-hash :actual-source (second document)})))
+     (d/transact! conn [{:book/key "rulebook" :book/status :building
+                         :book/schema-version graph/version :book/page-count n
+                         :book/document document}])
+     (try
+       (let [results (mapv #(load-chapter! conn doc % options) (book-chapters doc))]
+         (d/transact! conn (mapv (fn [idx] {:page/number idx :page/document document})
+                                (range n)))
+         (when-not (= n (count (d/q '[:find [?p ...]
+                                     :where [?p :page/extraction-complete true]]
+                                   (d/db conn))))
+           (throw (ex-info "Book load has incomplete pages" {:expected n})))
+         (d/transact! conn [{:book/key "rulebook" :book/status :complete}])
+         results)
+       (catch Throwable e
+         (d/transact! conn [{:book/key "rulebook" :book/status :failed}])
+         (throw e))))))
 
 (defn ensure-loaded!
-  "Open a conn (default db-path) and load the book into it ONLY if it is
-   empty — the on-disk db is the cache, so an ordinary REPL pays nothing.
-   Returns the ready conn."
+  "Open the current versioned cache. Load only a genuinely empty cache;
+   refuse partial or failed builds instead of returning them as ready."
   ([] (ensure-loaded! db-path))
   ([path]
    (let [conn (open-conn path)]
-     (when-not (loaded? conn)
-       (let [doc (pdf/load-pdf)]
-         (try (load-book! conn doc)
-              (finally (.close doc)))))
-     conn)))
+     (try
+       (when-not (loaded? conn)
+         (when (or (:book/status (d/entity (d/db conn) [:book/key "rulebook"]))
+                   (seq (d/q '[:find [?e ...] :where [?e :chapter/title _]] (d/db conn))))
+           (throw (ex-info "Book cache is incomplete; finish/retry load-book!"
+                           {:path path :status (:book/status
+                                                (d/entity (d/db conn) [:book/key "rulebook"]))})))
+         (with-open [doc (pdf/load-pdf)] (load-book! conn doc)))
+       conn
+       (catch Throwable e (close conn) (throw e))))))
 
 (defn stats
   "Soundness/completeness report for a loaded db. `expected-pages` is the
@@ -337,10 +367,10 @@
   [db expected-pages]
   (let [page-nums (set (d/q '[:find [?n ...] :where [_ :page/number ?n]] db))
         secs      (frequencies
-                    (d/q '[:find ?t
-                           :where [?s :section/chapter ?c]
-                                  [?c :chapter/title ?t]]
-                         db))
+                    (map second
+                         (d/q '[:find ?s ?t
+                                :where [?s :section/chapter ?c]
+                                       [?c :chapter/title ?t]] db)))
         chs       (d/q '[:find ?t ?o ?syn ?s ?e
                          :where [?c :chapter/title ?t]
                                 [?c :chapter/order ?o]
@@ -352,7 +382,7 @@
      :sections   (count (d/q '[:find ?s :where [?s :section/key]] db))
      :pages      (count page-nums)
      :with-text  (count (d/q '[:find ?e :where [?e :page/number] [?e :page/text]] db))
-     :with-layout (count (d/q '[:find ?e :where [?e :page/layout-complete true]] db))
+     :with-layout (count (d/q '[:find ?e :where [?e :page/extraction-complete true]] db))
      :missing-pages (vec (sort (set/difference (set (range expected-pages))
                                                 page-nums)))
      :chapters*  (->> chs

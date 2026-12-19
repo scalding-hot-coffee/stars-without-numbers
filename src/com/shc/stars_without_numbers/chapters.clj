@@ -95,9 +95,8 @@
     (d/entity db e)))
 
 (defn page
-  "One page entity by 0-based PDF index, or nil. Includes raw text,
-   legacy Tabula tables, chapter ref, and (when enriched) :page/layout
-   and :page/document."
+  "One page entity by zero-based PDF index, or nil. Text, source/chapter
+   refs, extraction status, and media/crop Layout entity refs live here."
   [db n]
   (when-let [e (d/q '[:find ?e .
                      :in $ ?n
@@ -145,31 +144,25 @@
   [db n]
   (:page/text (page db n)))
 
-(defn basic-tables
-  "Legacy whole-page Tabula basic extraction: [[[cell]]]. May merge
-   separate tables and prose; use page-tables for layout-derived candidates."
-  [db n]
-  (:page/basic-tables (page db n)))
-
-(defn spreadsheet-tables
-  "Legacy Tabula spreadsheet extraction: [[[cell]]]. May mistake shaded
-   rows for separate tables and omit white rows; retained as raw evidence."
-  [db n]
-  (:page/spreadsheet-tables (page db n)))
-
 (defn page-layout
-  "Positioned text, graphics and inferred table evidence for a cached page.
-   Nil when absent or not yet enriched; this query never reparses the PDF."
+  "The page's crop-box Layout entity, or nil. Coordinates are explicitly
+   labeled on the layout; individual tables/cells have their own layouts."
   [db n]
-  (:page/layout (page db n)))
+  (:page/crop-box (page db n)))
 
 (defn page-tables
-  "Layout-derived table candidates of one cached page. Each has :header,
-   :rows, :bounds and :evidence. Cells have :text, :lines and :glyph-ids;
-   :header-status distinguishes inference from a missing header.
-   Nil means layout is unavailable; [] means no candidates were detected."
+  "Table entities in page order. Nil for an absent/incomplete page; [] when
+   extraction completed and found no tables. Geometry and detector metadata
+   are navigable through :table/layout and :table/detection refs."
   [db n]
-  (:tables (page-layout db n)))
+  (when-let [p (page db n)]
+    (when (:page/extraction-complete p)
+      (->> (d/q '[:find ?table ?order
+                  :in $ ?page
+                  :where [?table :table/page ?page] [?table :table/order ?order]]
+                db (:db/id p))
+           (sort-by second)
+           (mapv #(d/entity db (first %)))))))
 
 ;;; Character Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -204,7 +197,7 @@
          [?e :section/start-page ?sp]
          [?p :page/number ?sp]
          [?table :table/page ?p]
-         [?table :layout/key ?table-key]
+         [?table :table/key ?table-key]
          [?body-row :row/table ?table]
          [?body-row :row/role :body]
          [?body-row :row/order ?body-row-index]
@@ -255,7 +248,7 @@
          [?e :section/start-page ?sp]
          [?p :page/number ?sp]
          [?table :table/page ?p]
-         [?table :layout/key ?table-key]
+         [?table :table/key ?table-key]
          [?body-row :row/table ?table]
          [?body-row :row/role :body]
          [(q [:find ?entry
@@ -291,13 +284,14 @@
        db "9/table/1"))
 
 (comment
- (attribute-effects-table db)
+ (attribute-modifier-table db) 
   (def conn (db/ensure-loaded!))
 
   (def db (d/db conn))
 
   (titles db)
 
+  
   (into {} *1)
   ;; datalevin rejects a literal fn as a clause call head, so the inline
   ;; anonymous fn rides in via : instead

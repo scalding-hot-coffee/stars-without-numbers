@@ -39,25 +39,25 @@
                           (chapters/attribute-score-range text)))))
 
 (defn- seed-table! [conn key headers rows]
-  (d/transact! conn [{:layout/key key :table/page [:page/number 9]}])
+  (d/transact! conn [{:table/key key :table/page [:page/number 9]}])
   (d/transact! conn
                (mapv (fn [i]
-                       {:layout/key (str key "/column/" i)
-                        :column/table [:layout/key key] :column/order i})
+                       {:column/key (str key "/column/" i)
+                        :column/table [:table/key key] :column/order i})
                      (range (count headers))))
   (let [all-rows (into [headers] rows)]
     (d/transact! conn
                  (mapv (fn [i]
-                         {:layout/key (str key "/row/" i)
-                          :row/table [:layout/key key] :row/order i
+                         {:row/key (str key "/row/" i)
+                          :row/table [:table/key key] :row/order i
                           :row/role (if (zero? i) :header :body)})
                        (range (count all-rows))))
     (d/transact! conn
                  (vec (for [[ri row] (map-indexed vector all-rows)
                             [ci text] (map-indexed vector row)]
-                        {:layout/key (str key "/row/" ri "/cell/" ci)
-                         :cell/row [:layout/key (str key "/row/" ri)]
-                         :cell/column [:layout/key (str key "/column/" ci)]
+                        {:cell/key (str key "/row/" ri "/cell/" ci)
+                         :cell/row [:row/key (str key "/row/" ri)]
+                         :cell/column [:column/key (str key "/column/" ci)]
                          :cell/order ci :cell/source-column ci :cell/text text})))))
 
 (deftest namespaced-attribute-table-rows
@@ -78,6 +78,7 @@
       (let [db (d/db conn)
             effects (chapters/attribute-effects-table db)
             modifiers (chapters/attribute-modifier-table db)]
+        (is (= {:character-creation "Character Creation"} (chapters/titles db)))
         (is (vector? effects))
         (is (vector? modifiers))
         (is (= #{{:attributes/attribute "Strength" :attributes/affects "Physical prowess"}

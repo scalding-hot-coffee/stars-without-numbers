@@ -39,7 +39,7 @@
                              (/ (- (System/currentTimeMillis) started) 1000.0)))
             (flush))
           (let [dbv (d/db conn)
-                incomplete (filterv #(not (true? (:page/layout-complete
+                incomplete (filterv #(not (true? (:page/extraction-complete
                                                    (d/entity dbv [:page/number %])))) indices)
                 legacy (filterv (fn [idx]
                                   (let [p (d/entity dbv [:page/number idx])]
@@ -48,7 +48,7 @@
                                 indices)
                 counts {:pages (count indices)
                         :complete (count (d/q '[:find [?p ...]
-                                               :where [?p :page/layout-complete true]] dbv))
+                                               :where [?p :page/extraction-complete true]] dbv))
                         :tables (d/q '[:find (count ?t) . :where [?t :table/page _]] dbv)
                         :glyphs (d/q '[:find (count ?g) . :where [?g :glyph/page _]] dbv)}]
             (when (or (seq incomplete) (seq legacy))
