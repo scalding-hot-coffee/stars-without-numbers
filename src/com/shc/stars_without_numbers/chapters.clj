@@ -1,7 +1,8 @@
 (ns com.shc.stars-without-numbers.chapters
   "Query layer over the loaded rulebook (see db.clj for the ELT picture).
 
-   All fns take an open datalevin conn first and return plain data.
+   All fns take a db value first (d/db of an open conn) and return
+   entities or plain data.
    Pages are 0-based PDF page indices, exactly as loaded. Sections are
    identified by their slash-joined :section/key path, e.g.
    \"Equipment and Vehicles/Armor\".
@@ -12,23 +13,17 @@
             [datalevin.core :as d]
             [com.shc.stars-without-numbers.db :as db]))
 
-(def titles
-  "Keyword -> book chapter title registry."
-  {:front-matter        "Front Matter"
-   :waiting-night       "Into the Waiting Night"
-   :character-creation  "Character Creation"
-   :psionics            "Psionics"
-   :systems             "Systems"
-   :equipment           "Equipment and Vehicles"
-   :starships           "Starships"
-   :history-of-space    "The History of Space"
-   :sector-creation     "Sector Creation"
-   :adventure-creation  "Adventure Creation"
-   :xenobestiary        "Xenobestiary"
-   :factions            "Factions"
-   :gm-resources        "Game Master Resources"
-   :index               "Index"
-   :backers             "Kickstarter Backers"})
+(defn titles
+  "Keyword -> book chapter title registry, derived from the loaded
+   chapters — the registry can never drift from what is in the db."
+  [db]
+  (into {} (d/q '[:find ?chapter-key ?chapter
+                  :in $ ?title->key
+                  :where
+                  [?e :chapter/title ?chapter]
+                  [(?title->key ?chapter) ?chapter-key]]
+                db
+                #(keyword (str/replace (str/lower-case %) #"[^a-z0-9]+" "-")))))
 
 ;;; generic queries ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -36,134 +31,140 @@
   "All chapter entities, in book order. Single-attribute query + pull on
    purpose: multi-attribute joins on one entity hit the Datalevin stale
    join quirk (see db.clj)."
-  [conn]
-  (let [db (d/db conn)]
-    (->> (d/q '[:find [?e ...]
-                :where [?e :chapter/title _]]
-              db)
-         (mapv #(d/pull db '[*] %))
-         (sort-by :chapter/order))))
+  [db]
+  (->> (d/q '[:find [?e ...]
+              :where [?e :chapter/title _]]
+            db)
+       (mapv #(d/entity db %))
+       (sort-by :chapter/order)))
 
 (defn chapter
   "The chapter entity by exact title: {:chapter/title :chapter/order
    :chapter/synthetic :chapter/start-page :chapter/end-page}. Nil if the
    chapter is not loaded."
-  [conn title]
-  (let [db (d/db conn)]
-    (when-let [e (first (d/q '[:find [?e ...]
+  [db title]
+  (when-let [e  (d/q '[:find ?e .
                               :in $ ?t
                               :where [?e :chapter/title ?t]]
-                             db title))]
-      (d/pull db '[*] e))))
+                            db title)]
+    (d/entity db e)))
+
+
 
 (defn sections
   "All section entities of the chapter, in document order (by start page,
    then key). Each carries :section/key, :section/title, :section/depth,
    :section/order, :section/start-page, :section/end-page, :section/parent
    and :section/chapter."
-  [conn title]
-  (let [db (d/db conn)]
-    (->> (d/q '[:find ?e ?k ?sp
-                :in $ ?t
-                :where [?e :section/chapter ?c]
-                       [?c :chapter/title ?t]
-                       [?e :section/key ?k]
-                       [?e :section/start-page ?sp]]
-              db title)
-         (sort-by (fn [[_ k sp]] [sp k]))
-         (mapv first)
-         (mapv #(d/pull db '[*] %)))))
+  [db title]
+  (->> (d/q '[:find ?e ?k ?sp
+              :in $ ?t
+              :where [?e :section/chapter ?c]
+              [?c :chapter/title ?t]
+              [?e :section/key ?k]
+              [?e :section/start-page ?sp]]
+            db title)
+       (sort-by (fn [[_ k sp]] [sp k]))
+       (mapv #(d/entity db (first %)))))
+
 
 (defn subsections
   "Direct children of the section at `key`, in outline order."
-  [conn key]
-  (let [db (d/db conn)]
-    (->> (d/q '[:find ?e ?o
-                :in $ ?k
-                :where [?p :section/key ?k]
-                       [?e :section/parent ?p]
-                       [?e :section/order ?o]]
-              db key)
-         (sort-by second)
-         (mapv first)
-         (mapv #(d/pull db '[*] %)))))
+  [db key]
+  (->> (d/q '[:find ?e ?o
+              :in $ ?k
+              :where [?p :section/key ?k]
+                     [?e :section/parent ?p]
+                     [?e :section/order ?o]]
+            db key)
+       (sort-by second)
+       (mapv #(d/entity db (first %)))))
 
 (defn chapter-subsections
   "The chapter's direct sections (depth 0), in outline order — the chapter
    itself is not a section, so its top-level children have no parent."
-  [conn title]
-  (->> (sections conn title)
+  [db title]
+  (->> (sections db title)
        (filterv #(zero? (:section/depth %)))))
 
 (defn section
   "The section entity at `key`, or nil."
-  [conn key]
-  (let [db (d/db conn)]
-    (when-let [e (first (d/q '[:find [?e ...]
-                              :in $ ?k
-                              :where [?e :section/key ?k]]
-                            db key))]
-      (d/pull db '[*] e))))
+  [db key]
+  (when-let [e (first (d/q '[:find [?e ...]
+                             :in $ ?k
+                             :where [?e :section/key ?k]]
+                           db key))]
+    (d/entity db e)))
 
 (defn page
   "One raw page entity by 0-based PDF index: {:page/number :page/text
    :page/basic-tables :page/spreadsheet-tables :page/chapter}."
-  [conn n]
-  (let [db (d/db conn)]
-    (when-let [e (first (d/q '[:find [?e ...]
-                              :in $ ?n
-                              :where [?e :page/number ?n]]
-                            db n))]
-      (d/pull db '[*] e))))
+  [db n]
+  (when-let [e (first (d/q '[:find [?e ...]
+                             :in $ ?n
+                             :where [?e :page/number ?n]]
+                           db n))]
+    (d/entity db e)))
 
 (defn pages
   "All page entities owned by the chapter, in page order."
-  [conn title]
-  (let [db (d/db conn)]
-    (->> (d/q '[:find [?e ...]
-                :in $ ?t
-                :where [?e :page/chapter ?c] [?c :chapter/title ?t]]
-              db title)
-         (sort)
-         (mapv #(d/pull db '[*] %)))))
+  [db title]
+  (->> (d/q '[:find [?e ...]
+              :in $ ?t
+              :where [?e :page/chapter ?c] [?c :chapter/title ?t]]
+            db title)
+       (mapv #(d/entity db %))
+       (sort-by :page/number)))
 
 (defn page-numbers
   "Just the 0-based page indices owned by the chapter, in order."
-  [conn title]
-  (d/q '[:find [?n ...]
+  [db title]
+  (d/q '[:find (sort ?n) .
          :in $ ?t
          :where [?e :page/chapter ?c] [?c :chapter/title ?t] [?e :page/number ?n]]
-       (d/db conn) title))
+       db title))
 
 (defn section-pages
   "Pages inside the section's [start end) range. NB: the last page of a
    section can be shared with the next one (sections start mid-page)."
-  [conn key]
-  (when-let [{:keys [section/start-page section/end-page]} (section conn key)]
+  [db key]
+  (when-let [{:keys [section/start-page section/end-page]} (section db key)]
     (->> (range start-page end-page)
-         (mapv #(page conn %))
+         (mapv #(page db %))
          (remove nil?)
          vec)))
+(comment
+  
+  (def conn (db/ensure-loaded!))
 
+  (def db (d/db conn))
+
+  (titles db)
+
+  (pages db "Systems")
+
+  ;; datalevin rejects a literal fn as a clause call head, so the inline
+  ;; anonymous fn rides in via : instead
+  )
 (defn chapter-text
   "Raw stripper text of every page in the chapter, joined in page order."
-  [conn title]
-  (str/join "\n\n" (map :page/text (pages conn title))))
+  [db title]
+  (str/join "\n\n" (map :page/text (pages db title))))
 
 (defn page-text
   "Raw stripper text of one page (0-based index)."
-  [conn n]
-  (:page/text (page conn n)))
+  [db n]
+  (:page/text (page db n)))
 
 (defn basic-tables
   "Raw tabula basic-extraction tables of one page: [[[cell]]]."
-  [conn n]
-  (:page/basic-tables (page conn n)))
+  [db n]
+  (:page/basic-tables (page db n)))
 
 (defn spreadsheet-tables
   "Raw tabula spreadsheet-extraction tables of one page: [[[cell]]]."
-  [conn n]
-  (:page/spreadsheet-tables (page conn n)))
+  [db n]
+  (:page/spreadsheet-tables (page db n)))
 
 ;;; Character Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -204,8 +205,8 @@
 (defn- background-d20-list
   "The d20 background table (Choosing a Background, first page):
    [{:roll 1 :title \"Barbarian\" :blurb \"born of a primitive world\"}]."
-  [conn]
-  (->> (take 1 (section-pages conn background-list-key))
+  [db]
+  (->> (take 1 (section-pages db background-list-key))
        (mapcat :page/basic-tables)
        (mapcat identity)
        (keep (fn [[c0 entry]]
@@ -272,13 +273,14 @@
    ambiguously, but the growth column runs 1-8 and learning 1-6, with
    growth rows 7-8 spilling into the learning column slot after
    learning ends at 6, distinguishable by row number alone)."
-  [conn title]
-  (let [sec (section conn (str background-list-key "/" title))
+  [sec]
+  (let [db  (d/entity-db sec)
+        title (:section/title sec)
         ;; the background's own section is [start end] with end shared
         ;; with the next background's page (two per page), so read the
         ;; pages inclusively
         rows (->> (range (:section/start-page sec) (inc (:section/end-page sec)))
-                  (map #(page conn %))
+                  (map #(page db %))
                   (mapcat :page/basic-tables)
                   (mapcat identity))
         title-row? (fn [[c0]] (= title (str/trim (str c0))))
@@ -368,47 +370,49 @@
    fuses ambiguously but the data doesn't. Throws if any block fails
    to parse completely (the PDF is a fixed artifact; partial data is a
    bug, not a variant). Pure content — rolling is the dice roller's job."
-  [conn]
+  [db]
   (mapv (fn [{:keys [title] :as entry}]
-          (merge entry {:die "d20"} (background-block conn title)))
-        (background-d20-list conn)))
+          (merge entry {:die "d20"}
+                 (background-block (section db (str background-list-key "/" title)))))
+        (background-d20-list db)))
 
 (defn classes
   "The character class names (Expert, Psychic, Warrior, Adventurer)."
-  [conn]
+  [db]
   (mapv :section/title
-        (subsections conn "Character Creation/Character Classes")))
+        (subsections db "Character Creation/Character Classes")))
 
 (defn foci
   "The focus names, in book order (Alert ... Wild Psychic Talent)."
-  [conn]
+  [db]
   (mapv :section/title
-        (subsections conn "Character Creation/Choosing a Focus/The Focus List")))
+        (subsections db "Character Creation/Choosing a Focus/The Focus List")))
 
 (comment
-  ;; Scratchpad — evaluate forms here against the loaded db. ensure-loaded!
-  ;; opens the persisted db (data/swn, gitignored) and only runs the
-  ;; pdf extract/load pipeline when the db is empty — an ordinary REPL
-  ;; pays nothing. See db.clj for the ELT pipeline.
+  ;; Scratchpad — evaluate forms here. The conn is only needed to open
+  ;; the persisted db; all queries below take the db value. ensure-loaded!
+  ;; only runs the pdf extract/load pipeline when data/ is empty.
   (def conn (db/ensure-loaded!))
+  (def db (d/db conn))
 
-  (count (all-chapters conn))
-  (mapv :section/title (sections conn (:character-creation titles)))
-  (take 5 (backgrounds conn))
-  (classes conn)
-  (count (foci conn))
+  (count (all-chapters db))
+  (titles db)
+  (mapv :section/title (sections db (:character-creation (titles db))))
+  (take 5 (backgrounds db))
+  (classes db)
+  (count (foci db))
 
-  (first (ranged-weapons conn))
-  (first (melee-weapons conn))
-  (first (heavy-weapons conn))
-  (first (vehicles conn))
-  (first (hulls conn))
-  (first (armor-items conn))
-  (count (world-tag-index conn))
-  (count (faction-assets conn :cunning))
+  (first (ranged-weapons db))
+  (first (melee-weapons db))
+  (first (heavy-weapons db))
+  (first (vehicles db))
+  (first (hulls db))
+  (first (armor-items db))
+  (count (world-tag-index db))
+  (count (faction-assets db :cunning))
 
-  (mapv :section/title (chapter-subsections conn (:psionics titles)))
-  (chapter-text conn (:front-matter titles))
+  (mapv :section/title (chapter-subsections db (:psionics (titles db))))
+  (chapter-text db (:front-matter (titles db)))
 
   (db/close conn)
   )
@@ -419,8 +423,8 @@
   "The seven psionic disciplines, in book order: the chapter's direct
    sections after the two introductory ones (Psionic Skills; Psionic
    Powers and Techniques)."
-  [conn]
-  (->> (chapter-subsections conn (:psionics titles))
+  [db]
+  (->> (chapter-subsections db (:psionics (titles db)))
        (drop 2)
        (mapv :section/title)))
 
@@ -442,8 +446,8 @@
    shields keep their textual AC (\"13/+1 bonus\"), costs keep their commas
    (\"30,000\"). Categories come from the group rows (Primitive/Street/
    Combat/Powered Armor)."
-  [conn]
-  (let [rows (->> (section-pages conn "Equipment and Vehicles/Armor")
+  [db]
+  (let [rows (->> (section-pages db "Equipment and Vehicles/Armor")
                   (mapcat :page/basic-tables)
                   (filter #(some (fn [row] (some #{"Armor Type"} row)) %))
                   first
@@ -487,8 +491,8 @@
    pdf pages 97-98): {:name :cost :speed :armor :hp :crew :ac :power :mass
    :hardpoints :class} maps. Values are raw strings (cost \"200k\", crew
    \"1/1\", speed \"N/A\" for stations); :class is nil for stations."
-  [conn]
-  (->> (section-pages conn "Starships/Building a Starship/Starship Hulls")
+  [db]
+  (->> (section-pages db "Starships/Building a Starship/Starship Hulls")
        (mapcat :page/basic-tables)
        (mapcat identity)
        (keep (fn [[a b :as row]]
@@ -506,8 +510,8 @@
 (defn- table-rows
   "All basic-extraction rows of a section, concatenated across its pages
   and tables. For row filtering/parsing by callers."
-  [conn key]
-  (->> (section-pages conn key)
+  [db key]
+  (->> (section-pages db key)
        (mapcat :page/basic-tables)
        (mapcat identity)
        vec))
@@ -533,21 +537,21 @@
   "Parsed rows of the Ranged Weapons stat table (basic extraction,
    pdf pages 69-70): {:name :dmg :range :cost :magazine :attr :enc :tl}
    maps. Values are raw strings; magazine can be \"N/A\" or \"1@\"."
-  [conn]
+  [db]
   (keep (fn [[head _ _ cost magazine tail]]
           (when-let [[name dmg range] (parse-dmg-cell head)]
             (when-let [[attr enc tl] (parse-attr-tail tail)]
               {:name name :dmg dmg :range range
                :cost cost :magazine magazine
                :attr attr :enc enc :tl tl})))
-        (table-rows conn "Equipment and Vehicles/Ranged Weapons")))
+        (table-rows db "Equipment and Vehicles/Ranged Weapons")))
 
 (defn melee-weapons
   "Parsed rows of the Melee Weapons stat table (basic extraction,
    pdf page 71): {:name :dmg :shock :attr :cost :enc :tl} maps. The
   generic rows (Small primitive weapon ...) are included; the Unarmed
   attack row has \"-\" cost/enc/tl."
-  [conn]
+  [db]
   (keep (fn [[head tail]]
           (when-let [[_ name dmg shock]
                      (re-matches #"(.+?)\s+(1d\d+(?:\+\d+)?)\s+(.+?)\s*$"
@@ -557,13 +561,13 @@
                                    (str tail))]
               {:name name :dmg dmg :shock shock
                :attr attr :cost cost :enc enc :tl tl})))
-        (table-rows conn "Equipment and Vehicles/Melee Weapons")))
+        (table-rows db "Equipment and Vehicles/Melee Weapons")))
 
 (defn heavy-weapons
   "Parsed rows of the Heavy Weapons stat table (basic extraction,
    pdf page 72): {:name :dmg :range :cost :magazine :enc :attr :tl}
   maps. Magazine/attr can be \"-\"; dmg can carry a \"#\" (auto-hit cone)."
-  [conn]
+  [db]
   (keep (fn [[head tail]]
           (when-let [[name dmg range] (parse-dmg-cell head)]
             (when-let [[_ cost magazine enc attr tl]
@@ -572,13 +576,13 @@
               {:name name :dmg dmg :range range
                :cost cost :magazine magazine :enc enc
                :attr attr :tl tl})))
-        (table-rows conn "Equipment and Vehicles/Heavy Weapons")))
+        (table-rows db "Equipment and Vehicles/Heavy Weapons")))
 
 (defn vehicles
   "Parsed rows of the Types of Vehicles stat table (basic extraction,
    pdf page 81): {:name :cost :speed :armor :hp :crew :tonnage :tl}
   maps. Values are raw strings; the gravtank's speed is \"Special\"."
-  [conn]
+  [db]
   (keep (fn [[left right]]
           (when-let [[_ name cost speed]
                      (re-matches #"(.+?)\s+([\d,]+)\s+(\S+)\s*$" (str left))]
@@ -587,7 +591,7 @@
                                    (str right))]
               {:name name :cost cost :speed speed :armor armor
                :hp hp :crew crew :tonnage tonnage :tl tl})))
-        (table-rows conn "Equipment and Vehicles/Vehicles")))
+        (table-rows db "Equipment and Vehicles/Vehicles")))
 
 ;;; Factions ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -604,7 +608,7 @@
    The tabula layout fuses Type+Attack into one cell and Counter+Note
    into another; both are split on their natural boundary. The Base
    of Influence row's hp/cost are \"*\" (pay FacCreds for base HP)."
-  [conn category]
+  [db category]
   (keep (fn [[name hp cost tl type-attack _ counter-note]]
           (when (and (seq name)
                      (re-matches #"\d+" (str hp))
@@ -616,7 +620,7 @@
                :type type :attack attack
                :counter counter
                :note (some-> note str/trim)})))
-        (table-rows conn (get faction-asset-categories category))))
+        (table-rows db (get faction-asset-categories category))))
 
 ;;; Sector Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -644,8 +648,8 @@
   "The numbered world tag index from the World Tags section's first page
   (basic extraction): 100 [number tag-name] pairs in book order,
   [1 \"Abandoned Colony\"] ... [100 \"Zombies\"]."
-  [conn]
-  (->> (take 1 (section-pages conn "Sector Creation/World Tags"))
+  [db]
+  (->> (take 1 (section-pages db "Sector Creation/World Tags"))
        (mapcat :page/basic-tables)
        (mapcat identity)
        (mapcat (fn [[c1 c2 :as row]]
