@@ -1,7 +1,7 @@
 (ns com.shc.stars-without-numbers.db
   "Load layer of an ELT pipeline over the rulebook PDF.
 
-   Extract   -> com.shc.stars-without-numbers.pdf (outline, tabula tables, page text)
+   Extract   -> com.shc.stars-without-numbers.pdf (outline, text, positioned evidence)
    Load      -> this namespace, chapter by chapter, as raw data
    Transform -> later, via queries against the loaded tree — nothing here
                 interprets, cleans or shapes content.
@@ -9,18 +9,9 @@
    Every entity is an idempotent upsert keyed on a unique attribute
    (:chapter/title, :section/key, :page/number), so chapters can be
    (re-)loaded individually, in any order, without duplicating data.
-   One caveat of upserts: entities are never deleted, so if the source
-   outline changes, stale sections from a previous load linger until the
-   db dir is rebuilt.
-
-   Datalevin 1.2.12 quirk: on-disk data is always complete and correct, but
-   datalog joins over multiple attributes of one entity can serve a stale
-   view — even in a fresh process on a previously-loaded db (observed:
-   a [?c :chapter/title ?t] [?c :chapter/order ?o] join matching exactly
-   one chapter of fifteen, and stats' per-chapter section counts coming back
-   zero while the total count is correct in the same query). A re-query
-   with a warmer db, or restructuring to single-attribute queries + pull,
-   reads the full committed state — see chapters/all-chapters.
+   Outline upserts do not delete removed sections; rebuild those if the
+   source outline changes. Layout graphs are different: each successful
+   page write replaces obsolete nodes and refs.
 
    All page indices are 0-based PDF page indices; ranges are half-open
    [start end). Storage lands in `db-path` (gitignored)."
@@ -29,6 +20,7 @@
             [clojure.java.io :as io]
             [com.shc.stars-without-numbers.pdf :as pdf]
             [com.shc.stars-without-numbers.pdf.layout :as layout]
+            [com.shc.stars-without-numbers.pdf.graph :as graph]
             [datalevin.core :as d]))
 
 (def project-root
@@ -43,6 +35,7 @@
 (def db-path (str (io/file @project-root "data" "swn")))
 
 (def schema
+  (merge
   {:chapter/title      {:db/valueType :db.type/string
                         :db/unique :db.unique/identity
                         :db/cardinality :db.cardinality/one}
@@ -84,15 +77,6 @@
    ;; raw PDFTextStripper text of the page
    :page/text          {:db/valueType :db.type/string
                         :db/cardinality :db.cardinality/one}
-   ;; raw tabula output, table -> row -> cell, as inline documents
-   :page/basic-tables       {:db/valueType :db.type/idoc
-                             :db/cardinality :db.cardinality/one}
-   :page/spreadsheet-tables {:db/valueType :db.type/idoc
-                             :db/cardinality :db.cardinality/one}
-
-   ;; Layout evidence is additive: legacy text/tabula fields remain intact.
-   :page/layout         {:db/valueType :db.type/idoc
-                         :db/cardinality :db.cardinality/one}
    :page/document       {:db/valueType :db.type/ref
                          :db/cardinality :db.cardinality/one}
    :document/sha256      {:db/valueType :db.type/string
@@ -120,7 +104,8 @@
    :background/learning    {:db/valueType :db.type/idoc
                              :db/cardinality :db.cardinality/one}
    :background/section    {:db/valueType :db.type/ref
-                             :db/cardinality :db.cardinality/one}})
+                             :db/cardinality :db.cardinality/one}}
+  graph/schema))
 
 (defn open-conn
   ([] (open-conn db-path))
@@ -131,8 +116,7 @@
   (d/close conn))
 
 (defn loaded?
-  "True when the db holds a loaded book (any chapter entities). Cheap
-   single-attribute query — safe against the Datalevin join quirk."
+  "True when the db holds a loaded book (any chapter entities)."
   [conn]
   (pos? (count (d/q '[:find [?e ...]
                        :where [?e :chapter/title _]]
@@ -217,17 +201,61 @@
            :section/chapter [:chapter/title chapter-title]}
     parent-key (assoc :section/parent [:section/key parent-key])))
 
-(defn- page-tx
-  "Assign database attributes/refs to a page's recursively extracted data."
-  [doc chapter-title idx]
-  (let [{:keys [page-index text basic-tables spreadsheet-tables layout]}
-        (pdf/->data (.getPage doc idx) doc)]
-    {:page/number page-index
-     :page/chapter [:chapter/title chapter-title]
-     :page/text text
-     :page/layout layout
-     :page/basic-tables basic-tables
-     :page/spreadsheet-tables spreadsheet-tables}))
+(defn- replacement-tx
+  "Replace, rather than accumulate, this graph node's attributes. Retract
+   ref-many values before adding the new set; preserve database system attrs."
+  [db entity]
+  (let [identity (if-let [name (:font/name entity)]
+                   [:font/name name]
+                   [:layout/key (:layout/key entity)])
+        eid (:db/id (d/entity db identity))]
+    (conj (if eid
+            (into []
+                  (keep (fn [datom]
+                          (let [a (nth datom 1) v (nth datom 2)]
+                            (when (and (not= "db" (namespace a))
+                                       (or (not (contains? entity a))
+                                           (= :db.cardinality/many
+                                              (get-in graph/schema [a :db/cardinality]))))
+                              [:db/retract eid a v]))))
+                  (d/datoms db :eav eid))
+            [])
+          entity)))
+
+(defn- write-page!
+  "Transact the recursive evidence graph in dependency order. A page is not
+   complete until all batches succeed, obsolete nodes are removed, and legacy
+   blob fields are retracted. A retry uses the same structural identities."
+  [conn evidence attributes]
+  (let [[page & nodes] (graph/->tx (graph/->Page evidence) nil)
+        old-page (d/entity (d/db conn) [:page/number (:page/number page)])
+        old-nodes (when-let [eid (:db/id old-page)]
+                    (d/q '[:find ?e ?key ?kind :in $ ?p %
+                           :where (page-node ?e ?p)
+                           [?e :layout/key ?key] [?e :layout/kind ?kind]]
+                         (d/db conn) eid graph/page-node-rules))
+        keys (set (keep :layout/key nodes))
+        obsolete (remove #(contains? keys (second %)) old-nodes)
+        by-kind (group-by :layout/kind nodes)
+        legacy-retractions (into []
+                                 (keep (fn [a]
+                                         (when-let [v (get old-page a)]
+                                           [:db/retract (:db/id old-page) a v])))
+                                 [:page/layout :page/basic-tables :page/spreadsheet-tables])]
+    (d/transact! conn [(merge page attributes {:page/layout-complete false})])
+    ;; Lookup refs resolve against committed parents, not hoped-for ordering
+    ;; within a transaction. Batch bounded chunks for glyph-heavy pages.
+    (doseq [kind [:font :glyph :graphic :table :column :row :cell]
+            batch (partition-all 500 (distinct (get by-kind kind)))]
+      (d/transact! conn (vec (mapcat #(replacement-tx (d/db conn) %) batch))))
+    (d/transact! conn
+                 (into (conj legacy-retractions
+                             {:page/number (:page/number page) :page/layout-complete true})
+                       (map (fn [[eid _ _]] [:db/retractEntity eid]))
+                       (sort-by #(get {:cell 0 :row 1 :column 2 :table 3 :glyph 4 :graphic 5}
+                                      (nth % 2) 6)
+                                obsolete)))
+    {:page (:page/number page) :nodes (count (distinct nodes))}))
 
 (defn load-chapter!
   "Extract and transact ONE chapter: its entity, its section spine, and the
@@ -244,7 +272,9 @@
       (d/transact! conn (mapv #(section-tx title %)
                               (filter #(= depth (:depth %)) flat))))
     (doseq [idx (range start-page end-page)]
-      (d/transact! conn [(page-tx doc title idx)]))
+      (let [data (pdf/->data (.getPage doc idx) doc)]
+        (write-page! conn (:layout data)
+                     {:page/text (:text data) :page/chapter [:chapter/title title]})))
     {:title title :sections (count flat) :pages (- end-page start-page)}))
 
 (defn- record-document!
@@ -256,7 +286,9 @@
 (defn load-layout!
   "Add/refresh layout evidence on existing page entities, without repeating
    the original extract/load pipeline. `indices` are 0-based PDF pages.
-   Only :page/layout and source provenance are written; old data is retained.
+   Writes table/row/column/cell/glyph/graphic entities and source provenance;
+   retracts :page/layout and the obsolete Tabula blob fields only on success.
+   Existing text, outline and chapter links remain intact.
    `source` must be the file/URL from which `doc` was opened.
    This is explicit: ensure-loaded! never silently rebuilds the cache."
   ([conn doc indices] (load-layout! conn doc (pdf/book-source) indices))
@@ -270,8 +302,8 @@
                          {:page-index idx}))))
      (let [document (record-document! conn doc source)]
        (doseq [idx indices]
-         (d/transact! conn [{:page/number idx :page/document document
-                             :page/layout (layout/->layout (.getPage doc idx) doc)}])))
+         (write-page! conn (layout/->layout (.getPage doc idx) doc)
+                      {:page/document document})))
      {:pages (count indices)})))
 
 (defn load-book!
@@ -320,8 +352,7 @@
      :sections   (count (d/q '[:find ?s :where [?s :section/key]] db))
      :pages      (count page-nums)
      :with-text  (count (d/q '[:find ?e :where [?e :page/number] [?e :page/text]] db))
-     :with-basic (count (d/q '[:find ?e :where [?e :page/number] [?e :page/basic-tables]] db))
-     :with-sheet (count (d/q '[:find ?e :where [?e :page/number] [?e :page/spreadsheet-tables]] db))
+     :with-layout (count (d/q '[:find ?e :where [?e :page/layout-complete true]] db))
      :missing-pages (vec (sort (set/difference (set (range expected-pages))
                                                 page-nums)))
      :chapters*  (->> chs

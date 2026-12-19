@@ -1,12 +1,9 @@
 (ns com.shc.stars-without-numbers.pdf
   (:require [clojure.java.io :as io]
-            [clojure.string :as str]
             [com.shc.stars-without-numbers.pdf.layout :as layout])
   (:import [org.apache.pdfbox.pdmodel PDDocument PDPage]
            [org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline PDDocumentOutline PDOutlineItem]
            [org.apache.pdfbox.text PDFTextStripper]
-           [technology.tabula ObjectExtractor Page Table RectangularTextContainer]
-           [technology.tabula.extractors BasicExtractionAlgorithm SpreadsheetExtractionAlgorithm]
            [java.security MessageDigest DigestInputStream]))
 
 (defn book-source
@@ -43,7 +40,7 @@
 
 (defprotocol Outline->data
   "Recursively extract PDF content. A document yields its outline tree;
-   a page yields {:page-index :text :basic-tables :spreadsheet-tables :layout}.
+   a page yields {:page-index :text :layout}.
    Extraction lives here; the loader only assigns database attributes/refs."
   (->data [node doc]))
 
@@ -69,25 +66,9 @@
                      (.setSortByPosition true)
                      (.setStartPage (inc idx))
                      (.setEndPage (inc idx)))]
-      (merge (->data (.extract (ObjectExtractor. doc) (inc idx)) doc)
-             {:page-index idx
-              :text (.getText stripper doc)
-              :layout (layout/->layout node doc)})))
-
-  Page
-  (->data [node doc]
-    {:basic-tables (mapv #(->data % doc)
-                        (.extract (BasicExtractionAlgorithm.) node))
-     :spreadsheet-tables (mapv #(->data % doc)
-                              (.extract (SpreadsheetExtractionAlgorithm.) node))})
-
-  Table
-  (->data [node doc]
-    (mapv (fn [row] (mapv #(->data % doc) row)) (.getRows node)))
-
-  RectangularTextContainer
-  (->data [node _doc]
-    (str/trim (.getText node)))
+      {:page-index idx
+       :text (.getText stripper doc)
+       :layout (layout/->layout node doc)}))
 
   nil
   (->data [_ _] nil))

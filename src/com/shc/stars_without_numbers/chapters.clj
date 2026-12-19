@@ -177,24 +177,128 @@
 ;; Choosing a Background / Character Classes / Choosing a Focus /
 ;; Final Touches / Equipment Packages / Quick Character Creation.
 ;; Parsers for everything before the backgrounds are still to come.
+
+;; Attributes
+;;
+(defn normalize-label
+  "Lowercase kebab-case for PDF labels. Runs of punctuation/whitespace become
+   separators; leading/trailing separators are removed. Returns a string so
+   keyword and symbol construction stay explicit."
+  [s]
+  (-> s
+      str/lower-case
+      (str/replace #"[^\p{L}\p{N}]+" "-")
+      (str/replace #"^-|-$" "")))
+
+(defn attribute-effects-table
+  "Attribute effect rows, keyed by normalized section title and column header."
+  [db]
+  (d/q '[:find [?entry ...]
+         :in $ ?table-key
+         :where
+         [?c :chapter/title "Character Creation"]
+         [?e :section/chapter ?c]
+         [?e :section/title ?section-title]
+         [(= ?section-title "Attributes")]
+         [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
+         [?e :section/start-page ?sp]
+         [?p :page/number ?sp]
+         [?table :table/page ?p]
+         [?table :layout/key ?table-key]
+         [?body-row :row/table ?table]
+         [?body-row :row/role :body]
+         [?body-row :row/order ?body-row-index]
+         [(q [:find ?key ?body-text
+              :in $ ?table ?body-row-index ?namespace
+              :where
+              [?body-row :row/table ?table]
+              [?body-row :row/role :body]
+              [?body-row :row/order ?body-row-index]
+              [?body-cell :cell/row ?body-row]
+              [?body-cell :cell/source-column ?source-column]
+              [?header-cell :cell/source-column ?source-column]
+              [?header-cell :cell/text ?header-text]
+              [?header-cell :cell/row ?header-row]
+              [?header-row :row/role :header]
+              [?body-cell :cell/text ?body-text]
+              [?header-row :row/table ?table]
+              [(com.shc.stars-without-numbers.chapters/normalize-label ?header-text) ?field]
+              [(keyword ?namespace ?field) ?key]]
+             $ ?table ?body-row-index ?namespace)
+          ?pairs]
+         [(into {} ?pairs) ?entry]]
+       db "9/table/0"))
+
+(defn attribute-score-range
+  "Inclusive score values for a single score or range. Accepts hyphen,
+   en dash and em dash; returns a vector even for a single score."
+  [text]
+  (let [[_ lower upper] (when (string? text)
+                          (re-matches #"\s*(\d+)(?:\s*[-–—]\s*(\d+))?\s*" text))
+        lower (when lower (parse-long lower))
+        upper (if upper (parse-long upper) lower)]
+    (when-not (and lower upper (<= lower upper))
+      (throw (ex-info "Invalid attribute score range" {:text text})))
+    (vec (range lower (inc upper)))))
+
+(defn attribute-modifier-table
+  "Expanded integer score/modifier rows, keyed by section title and headers."
+  [db]
+  (d/q '[:find [?entry ...]
+         :in $ ?table-key
+         :where
+         [?c :chapter/title "Character Creation"]
+         [?e :section/chapter ?c]
+         [?e :section/title ?section-title]
+         [(= ?section-title "Attributes")]
+         [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
+         [?e :section/start-page ?sp]
+         [?p :page/number ?sp]
+         [?table :table/page ?p]
+         [?table :layout/key ?table-key]
+         [?body-row :row/table ?table]
+         [?body-row :row/role :body]
+         [(q [:find ?entry
+              :in $ ?row ?namespace
+              :where
+              [?row :row/table ?table]
+              [?header-row :row/table ?table]
+              [?header-row :row/role :header]
+              [?score-header :cell/row ?header-row]
+              [?score-header :cell/text ?score-label]
+              [(= ?score-label "Attribute Score")]
+              [?score-header :cell/column ?score-column]
+              [?score-cell :cell/row ?row]
+              [?score-cell :cell/column ?score-column]
+              [?score-cell :cell/text ?score-text]
+              [?modifier-header :cell/row ?header-row]
+              [?modifier-header :cell/text ?modifier-label]
+              [(= ?modifier-label "Modifier")]
+              [?modifier-header :cell/column ?modifier-column]
+              [?modifier-cell :cell/row ?row]
+              [?modifier-cell :cell/column ?modifier-column]
+              [?modifier-cell :cell/text ?modifier-text]
+              [(parse-long ?modifier-text) ?modifier]
+              [(com.shc.stars-without-numbers.chapters/attribute-score-range ?score-text)
+               [?score ...]]
+              [(com.shc.stars-without-numbers.chapters/normalize-label ?score-label) ?score-field]
+              [(keyword ?namespace ?score-field) ?score-key]
+              [(com.shc.stars-without-numbers.chapters/normalize-label ?modifier-label) ?modifier-field]
+              [(keyword ?namespace ?modifier-field) ?modifier-key]
+              [(hash-map ?score-key ?score ?modifier-key ?modifier) ?entry]]
+             $ ?body-row ?namespace)
+          [[?entry]]]]
+       db "9/table/1"))
+
 (comment
-  
+ (attribute-effects-table db)
   (def conn (db/ensure-loaded!))
 
   (def db (d/db conn))
 
   (titles db)
 
-
-  (d/q '[:find ?st .
-         :where
-         [?c :chapter/title "Character Creation"]
-         [?e :section/chapter ?c]
-         [?e :section/title "Attributes"]
-         [?e :section/start-page ?sp]
-         [?p :page/number ?sp]
-         [?p :page/spreadsheet-tables ?st]
-         ] db)
+  (into {} *1)
   ;; datalevin rejects a literal fn as a clause call head, so the inline
   ;; anonymous fn rides in via : instead
   )
