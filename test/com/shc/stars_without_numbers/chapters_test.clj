@@ -18,6 +18,19 @@
                                (do (is (= '([db]) (:arglists (meta v))) (str name))
                                    (is (seq rows) (str name))
                                    [name rows])))]
+        (testing "PDF outline and zero-based page navigation"
+          (is (= 14 (count (ch/all-chapters snapshot))))
+          (is (= "Character Creation" (:character-creation (ch/titles snapshot))))
+          (is (= (range 6 32) (ch/page-numbers snapshot "Character Creation")))
+          (is (= ["Expert" "Psychic" "Warrior" "Adventurer"]
+                 (mapv :section/title (ch/subsections snapshot "Character Creation/Character Classes"))))
+          (is (= 9 (:schema/index (ch/page snapshot 9))))
+          (is (= [0.0 0.0 612.0 792.0] (ch/page-layout snapshot 9)))
+          (is (str/includes? (ch/page-text snapshot 9) "ATTRIBUTES"))
+          (is (= #{'attribute-effects-table 'attribute-modifier-table}
+                 (set (map :table/query (ch/page-tables snapshot 9)))))
+          (is (nil? (ch/page snapshot 261)))
+          (is (= (range 1 21) (map :table/roll (filter :background/free-skill (ch/backgrounds snapshot))))))
         (testing "Discovery and section order"
           (is (= 12 (count (ch/query-vars {:query/kind :rules}))))
           (is (= 12 (count (set (map (comp :query/chapter meta) queries)))))
