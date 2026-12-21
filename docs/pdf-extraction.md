@@ -156,10 +156,11 @@ headings or chapter titles in this edition.
 - For `skills` and `psychic-skills`, the former heading keys
   `:character-creation/skill-list` and `:character-creation/psychic-skills`
   are now values of `:resource/key`. Both store their skill maps in
-  `:collection/items` with `:skill/name` and `:skill/description`.
+  `:collection/items` with `:db/ident`, `:skill/name` and `:skill/description`.
 - A dice table has a `:table/die` string and a `:table/rows` set. For example,
   `(:table/rows (ch/background-table snapshot))` returns the twenty backgrounds.
-  Each row retains `:table/die` and integer `:table/roll`. Keep both outcomes
+  Read `:table/die` from the parent only. Each row carries an integer
+  `:table/roll` and its result fields. Keep both outcomes
   for roll 16 in the spike drill mishap table on printed page 111.
 - Queries covering several tables put a set under `:table/tables`, distinguished
   by fields such as `:table/name`, `:class/style` or `:name/language`.
@@ -172,3 +173,96 @@ headings or chapter titles in this edition.
 
 The integration test uses `db/connect`. Set `SWN_RULEBOOK_DIR` to a separate
 rulebook directory containing `db/` to run against an existing copy.
+
+## Querying rule actions
+
+Discover action collections with `(ch/query-vars {:resource/entity :action})`.
+Each `:table/action` is a keyword matching one definition's `:db/ident`.
+The original result or skill name stays readable. The definitions are EDN
+returned by the queries. You can join them directly without writing to the
+PDF database.
+
+- `training-actions` covers Growth, Learning, free and quick skills,
+  Psychic Skill and Bonus Skill. Use `:action/type` to distinguish fixed
+  starting skills, repeatable gains, upgrades and attribute increases.
+  `:training/rule` gives the receipt levels and replacement option.
+  `:training/pick-from` and `:training/excluded-picks` govern manual picks.
+- `torching-actions` describes the four outcomes on the six faces.
+  Losses target a specific attribute or the Any Stat group, with the
+  consequences below 3 in `:torching/rule`.
+
+This example follows a Growth result to its eligible attributes and cap.
+
+```clojure
+(require '[com.shc.stars-without-numbers.chapters :as ch]
+         '[datalevin.core :as d])
+(def training (ch/training-actions snapshot))
+(def growth (ch/attribute-growth-rules snapshot))
+(def rolls (for [bg (:collection/items (ch/background-details snapshot))
+                 table [(:background/growth bg) (:background/learning bg)]
+                 row (:table/rows table)]
+             row))
+
+(d/q '[:find ?points ?attribute ?maximum
+       :in [?row ...] [?action ...] [?group ...] ?rule
+       :where
+       [(get ?row :table/result) ?text]
+       [(= ?text "+2 Mental")]
+       [(get ?row :table/action) ?id]
+       [(get ?action :db/ident) ?id]
+       [(get ?action :action/points) ?points]
+       [(get ?action :action/rule) ?rule-id]
+       [(get ?rule :db/ident) ?rule-id]
+       [(get ?rule :growth/maximum) ?maximum]
+       [(get ?action :action/attribute-group) ?group-id]
+       [(get ?group :db/ident) ?group-id]
+       [(get ?group :attribute-group/attributes) [?attribute ...]]]
+     rolls (:collection/items training) (:growth/groups growth) growth)
+;; => #{[2 :attribute/intelligence 18] [2 :attribute/wisdom 18] [2 :attribute/charisma 18]}
+```
+
+## Focus skill bonuses
+
+`focus-skill-bonuses` returns 21 records from the 25 foci. Each links a focus
+to the skill or skills named in its bonus sentence. For instance, Shocking
+Assault offers one pick from Punch and Stab. These are candidate skills
+before checking character eligibility. Additional restrictions such as a
+Partial Psychic's initial discipline remain in the focus description.
+
+```clojure
+{:focus-bonus/focus :focus/shocking-assault
+ :focus-bonus/level 1
+ :focus-bonus/text "Gain Punch or Stab as a bonus skill."
+ :focus-bonus/skills #{:skill/punch :skill/stab}}
+```
+
+At creation, follow `:focus-bonus/creation-rule` to `:training/rule` in
+`training-actions`. The page 19 example picks Sniper and Gunslinger.
+They each grant Shoot, so the second receipt gives Shoot-1.
+
+During advancement, follow `:focus-bonus/advancement-rule` to the page 57
+facts. This example asks whether the Sniper bonus exactly covers the next
+skill level for a character with Shoot-1. It reads the three-point cost
+from the separate skill cost table. No character state is changed.
+
+```clojure
+(def catalog (ch/focus-skill-bonuses snapshot))
+(def advancement (ch/focus-advancement-rules snapshot))
+(def costs (:table/rows (ch/skill-point-costs snapshot)))
+
+(d/q '[:find ?skill ?next ?points
+       :in ?catalog ?focus ?rule [?cost ...] ?current
+       :where
+       [(get ?catalog :collection/items) [?bonus ...]]
+       [(get ?bonus :focus-bonus/focus) ?ref]
+       [(= ?ref ?focus)]
+       [(get ?bonus :focus-bonus/skills) [?skill ...]]
+       [(get ?catalog :focus-bonus/advancement-rule) ?id]
+       [(get ?rule :db/ident) ?id]
+       [(get ?rule :focus-advancement/skill-points) ?points]
+       [(inc ?current) ?next]
+       [(get ?cost :skill/level) ?next]
+       [(get ?cost :skill/point-cost) ?points]]
+     catalog :focus/sniper advancement costs 1)
+;; => #{[:skill/shoot 2 3]}
+```

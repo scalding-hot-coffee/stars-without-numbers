@@ -3,7 +3,8 @@
    and return one self-describing resource map.
    Metadata uses inclusive printed page ranges. Navigation helpers use zero-based
    PDF indices and preserve the source outline order."
-  (:require [clojure.string :as str]
+  (:require [clojure.set]
+            [clojure.string :as str]
             [datalevin.core :as d]))
 
 (comment
@@ -450,6 +451,16 @@
 (defn- dice-table [title [die rows] & labels]
   (assoc (table :dice (into [die title] labels) rows) :table/name title :table/die die))
 
+(defn label-ident
+  "Stable reference within a domain whose printed labels have distinct meanings."
+  [domain label]
+  ;; EDN cannot read a digit immediately after the namespace separator.
+  (let [[_ points group] (re-matches #"\+(\d+) (.+)" label)]
+    (keyword domain (normalize-label (if points (str group "-" points) label)))))
+
+(comment
+  (label-ident "skill" "Shoot"))
+
 (defn attribute-effects-table
   "Attribute effect rows, keyed by normalized section title and column header."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -547,7 +558,8 @@
                ;; Each row draws the name followed by two lines of effects.
                [(partition 3 ?lines) [[?attribute ?line-1 ?line-2]]]
                [(str ?line-1 ?line-2) ?affects]
-               [(hash-map ?attribute-key ?attribute ?affects-key ?affects) ?entry]]
+               [(com.shc.stars-without-numbers.chapters/label-ident "attribute" ?attribute) ?id]
+               [(hash-map :db/ident ?id ?attribute-key ?attribute ?affects-key ?affects) ?entry]]
              db "Attributes" "Attribute" "Affects...."))))
 
 (comment
@@ -838,7 +850,8 @@
     [(clojure.string/join ?body) ?raw]
     [(clojure.string/trim ?raw) ?trimmed]
     [(clojure.string/replace ?trimmed "™" "’") ?description]
-    [(hash-map :skill/name ?name :skill/description ?description) ?skill]])
+    [(com.shc.stars-without-numbers.chapters/label-ident "skill" ?name) ?id]
+    [(hash-map :db/ident ?id :skill/name ?name :skill/description ?description) ?skill]])
 
 (defn skills
   "Standard skills listed before the Psychic Skills heading on printed page 8."
@@ -965,7 +978,7 @@
                      [(partition 3 ?cells) [[?number ?background ?blurb]]]
                      [(parse-long ?number) ?roll]
                      [(clojure.string/replace-first ?blurb ?separator "") ?description]
-                     [(hash-map :table/die ?die :table/roll ?roll
+                     [(hash-map :table/roll ?roll
                                 ?name-key ?background
                                 ?description-key ?description) ?entry]]
                    db "Choosing a Background" "d20" "Background" #"^[.,]\s+"))))
@@ -1043,7 +1056,20 @@
                [(parse-long ?cap) ?maximum]
                [(re-find ?split-pattern ?text) [_ ?bonus]]
                [(parse-long ?bonus) ?split-bonus]
-               [(hash-map :growth/attributes ?attributes
+               [(q [:find (distinct ?entry) .
+                    :in [[?group ?members]]
+                    :where
+                    [(com.shc.stars-without-numbers.chapters/label-ident "attribute-group" ?group) ?id]
+                    [(q [:find (distinct ?ref) .
+                         :in [?name ...]
+                         :where
+                         [(com.shc.stars-without-numbers.chapters/label-ident "attribute" ?name) ?ref]]
+                        ?members) ?refs]
+                    [(hash-map :db/ident ?id :attribute-group/name ?group
+                               :attribute-group/attributes ?refs) ?entry]]
+                   ?attributes) ?definitions]
+               [(hash-map :db/ident :swn.rule/attribute-growth
+                          :growth/groups ?definitions :growth/attributes ?attributes
                           :growth/maximum ?maximum
                           :growth/split-bonus ?split-bonus) ?rules]]
              db
@@ -1058,6 +1084,12 @@
 
 (comment
   (attribute-growth-rules db))
+
+(defn quick-skill-actions [labels]
+  (mapv (partial label-ident "training") labels))
+
+(comment
+  (quick-skill-actions ["Shoot or Trade-0" "Pilot-0"]))
 
 (defn background-details
   "Backgrounds on printed pages 10–15. Join to background-table by :background/name."
@@ -1128,22 +1160,24 @@
                     [(parse-long ?value) ?roll]]
                    ?indices ?cells ?roll-pattern) ?faces]
                [(q [:find (distinct ?entry) .
-                    :in [[?roll ?first ?last]] ?cells ?die
+                    :in [[?roll ?first ?last]] ?cells
                     :where
                     [(< ?first ?last)]
                     [(inc ?first) ?i]
                     [(nth ?cells ?i) ?raw]
                     [(clojure.string/trim ?raw) ?result]
-                    [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]]
-                   ?faces ?cells ?growth-die) ?growth]
+                    [(com.shc.stars-without-numbers.chapters/label-ident "training" ?result) ?action]
+                    [(hash-map :table/roll ?roll :table/action ?action :table/result ?result) ?entry]]
+                   ?faces ?cells) ?growth]
                [(q [:find (distinct ?entry) .
-                    :in [[?roll _ ?last]] ?cells ?die
+                    :in [[?roll _ ?last]] ?cells
                     :where
                     [(inc ?last) ?i]
                     [(nth ?cells ?i) ?raw]
                     [(clojure.string/trim ?raw) ?result]
-                    [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]]
-                   ?faces ?cells ?learning-die) ?learning]
+                    [(com.shc.stars-without-numbers.chapters/label-ident "training" ?result) ?action]
+                    [(hash-map :table/roll ?roll :table/action ?action :table/result ?result) ?entry]]
+                   ?faces ?cells) ?learning]
 
                ;; The title follows the final Learning result. Quick Skills
                ;; remain ordered and preserve choices such as Shoot or Trade-0.
@@ -1171,7 +1205,11 @@
                [(vector ?learning-die ?learning-label) ?learning-columns]
                [(hash-map :resource/kind :table :table/kind :dice :table/name ?learning-label
                           :table/columns ?learning-columns :table/die ?learning-die :table/rows ?learning) ?learning-table]
+               [(com.shc.stars-without-numbers.chapters/label-ident "training" ?free) ?free-action]
+               [(com.shc.stars-without-numbers.chapters/quick-skill-actions ?quick) ?quick-actions]
                [(hash-map :background/name ?name
+                          :background/free-action ?free-action
+                          :background/quick-actions ?quick-actions
                           :background/description ?description
                           :background/free-skill ?free
                           :background/quick-skills ?quick
@@ -1249,7 +1287,8 @@
                [(?clean ?intro) ?description]
                [(q ?levels-query ?body ?levels-pattern ?clean) ?pairs]
                [(into (sorted-map) ?pairs) ?levels]
-               [(hash-map :focus/name ?name :focus/description ?description :focus/levels ?levels) ?entry]]
+               [(com.shc.stars-without-numbers.chapters/label-ident "focus" ?name) ?id]
+               [(hash-map :db/ident ?id :focus/name ?name :focus/description ?description :focus/levels ?levels) ?entry]]
              db #"(?ms)^The Focus List\n(.*?)^PCs and Languages$"
              #"(?ms)^([A-Z]\w*(?: [A-Z]\w+)*)\h*\n(.*?)(?=^(?:[A-Z]\w*(?: [A-Z]\w+)*\h*$|Foci •|22•)|\z)"
              #"(?m)^Level \d+: " level-query level-pattern prose)]
@@ -1259,6 +1298,80 @@
 
 (comment
   (foci db))
+
+(defn- combat-skill-names [growth]
+  (let [[_ names] (re-find #"“Any Combat” mean that you can pick either ([^.]+?) as you choose"
+                           (:resource/description growth))]
+    (set (str/split names #", (?:or )?"))))
+
+;; Build the shared page 8 index once per query, before expanding the outcomes.
+(def ^:private skill-catalog-query
+  '[:find [?ids ?groups]
+    :in $ ?list ?before ?after ?label? ?combat
+    :where
+    [(q ?list $ ?before ?label?) [_ ?standard]]
+    [(q ?list $ ?after ?label?) [_ ?psychic]]
+    [(concat ?standard ?psychic) ?all]
+    [(q [:find ?name ?id
+         :in [?skill ...]
+         :where
+         [(get ?skill :skill/name) ?name]
+         [(get ?skill :db/ident) ?id]]
+        ?all) ?pairs]
+    [(into {} ?pairs) ?ids]
+    [(q [:find (distinct ?name) .
+         :in [?skill ...]
+         :where [(get ?skill :skill/name) ?name]]
+        ?standard) ?ordinary]
+    [(q [:find (distinct ?name) .
+         :in [?skill ...]
+         :where [(get ?skill :skill/name) ?name]]
+        ?psychic) ?disciplines]
+    [(clojure.set/difference ?ordinary ?combat) ?noncombat]
+    [(hash-map "Any Skill" ?ordinary
+               "Any Combat" ?combat
+               "any combat skill" ?combat
+               "any psychic skill" ?disciplines
+               "a non-combat, non-psychic skill" ?noncombat) ?groups]])
+
+(defn focus-skill-bonuses
+  "One record per printed bonus, with the candidate skills before character-specific restrictions."
+  {:query/book :stars-without-number :query/chapter :character-creation
+   :query/pages [20 23] :query/kind :entities
+   :resource/kind :collection :resource/entity :focus-bonus :resource/name "The Focus List"}
+  [db]
+  (let [bonuses
+        (d/q '[:find (distinct ?bonus) .
+               :in $ ?foci ?pattern ?catalog ?list ?before ?after ?label? ?combat ?separator
+               :where
+               [(q ?catalog $ ?list ?before ?after ?label? ?combat) [?ids ?groups]]
+               [(seq ?foci) [?focus ...]]
+               [(get ?focus :db/ident) ?id]
+               [(get ?focus :focus/levels) [[?level ?text]]]
+               [(re-find ?pattern ?text) [?sentence ?choice]]
+               [(clojure.string/split ?choice ?separator) ?named]
+               [(get ?groups ?choice ?named) ?names]
+               [(q [:find (distinct ?ref) .
+                    :in [?option ...] ?index
+                    :where [(get ?index ?option :skill/unknown) ?ref]]
+                   ?names ?ids) ?skills]
+               [(hash-map :focus-bonus/focus ?id :focus-bonus/level ?level
+                          :focus-bonus/text ?sentence :focus-bonus/skills ?skills) ?bonus]]
+             db (:collection/items (foci db))
+             #"^Gain ([^.]+?) as a bonus(?: skill)?\."
+             skill-catalog-query skill-list-query < > #(str/ends-with? % ":")
+             (combat-skill-names (introduction db (:attribute-growth-rules introductions))) #" or ")]
+    (doseq [{:focus-bonus/keys [skills text]} bonuses]
+      (when (or (empty? skills) (contains? skills :skill/unknown))
+        (throw (ex-info "Unrecognized focus bonus" {:text text}))))
+    (resource #'focus-skill-bonuses
+              {:collection/items bonuses
+               :focus-bonus/picks 1
+               :focus-bonus/creation-rule :swn.rule/skill-training
+               :focus-bonus/advancement-rule :swn.rule/focus-advancement})))
+
+(comment
+  (focus-skill-bonuses db))
 
 (defn equipment-packages
   "Each starting package occupies its own PDF text object."
@@ -1317,7 +1430,7 @@
                           [(hash-map :attributes/attribute-score ?score :attributes/modifier ?mod) ?value]]
                          ?columns ?normalize) ?pairs]
                      [(into {} ?pairs) ?attributes]
-                     [(hash-map :table/die ?die :table/roll ?roll :class/name ?class :class/style ?style
+                     [(hash-map :table/roll ?roll :class/name ?class :class/style ?style
                                 :class/attributes ?attributes :class/hp ?hp :class/attack-bonus ?attack) ?entry]]
                    db #"(?m)^(d\d+) Class and Style (.+) HP Atk. Bon.\n((?:\d .+\n)+)"
                    #"(?m)^(\d) (\w+) \((\w+)\) (.+) (\S+) ([+-]\d+)$"
@@ -1343,7 +1456,8 @@
                      [(re-seq ?row ?rows) [[_ ?face ?name ?raw]]]
                      [(parse-long ?face) ?roll]
                      [(clojure.string/split ?raw ?separator) ?skills]
-                     [(hash-map :table/die ?die :table/roll ?roll
+                     [(com.shc.stars-without-numbers.chapters/quick-skill-actions ?skills) ?actions]
+                     [(hash-map :table/roll ?roll :background/quick-actions ?actions
                                 :background/name ?name :background/quick-skills ?skills) ?entry]]
                    db #"(?m)^(d\d+) Background Skills\n((?:\d.+\n)+)" #"(?m)^(\d+) (\w+) (.+)$" #"[,.] "))))
 
@@ -1357,7 +1471,7 @@
    :resource/kind :table :table/kind :dice :resource/entity :skill}
   [db]
   (resource #'psychic-skill-table
-      (dice-table "Psychic Skill"
+      (assoc (dice-table "Psychic Skill"
               (d/q '[:find [?die (distinct ?entry)]
                      :in $ ?table ?row
                      :where
@@ -1366,9 +1480,15 @@
                      [(re-seq ?row ?rows) [[_ ?face ?name ?digits ?description]]]
                      [(parse-long ?face) ?roll]
                      [(parse-long ?digits) ?level]
-                     [(hash-map :table/die ?die :table/roll ?roll :skill/name ?name
+                     [(str ?name "-" ?digits) ?label]
+                     [(com.shc.stars-without-numbers.chapters/label-ident "training" ?label) ?action]
+                     [(hash-map :table/roll ?roll :table/action ?action :skill/name ?name
                                 :skill/level ?level :skill/description ?description) ?entry]]
-                   db #"(?m)^(d\d+) Psychic Skill\n((?:\d.+\n)+)" #"(?m)^(\d) (\w+)-(\d+), (.+)$"))))
+                   db #"(?m)^(d\d+) Psychic Skill\n((?:\d.+\n)+)" #"(?m)^(\d) (\w+)-(\d+), (.+)$"))
+             :psychic/class "Psychic"
+             :psychic/picks 2
+             :psychic/repeat-level 1
+             :psychic/free-technique-level-on-repeat 1)))
 
 (comment
   (psychic-skill-table db))
@@ -1407,7 +1527,7 @@
                    [(zipmap ?faces ?outcomes) [[?face ?picks]]]
                    [(parse-long ?face) ?roll]
                    [(vec ?picks) ?foci]
-                   [(hash-map :table/die ?die :table/roll ?roll :class/name ?class
+                   [(hash-map :table/roll ?roll :class/name ?class
                               :class/style ?style :class/foci ?foci) ?entry]]
                  db page-runs #(not= % "Class") #(and (string? %) (not (str/starts-with? % "Now roll")))
                  #(re-matches #"(\w+) \((\w+)\)" %)))))
@@ -1430,16 +1550,119 @@
                      [(re-find ?table ?text) [_ ?die ?rows]]
                      [(re-seq ?row ?rows) [[_ ?face ?result]]]
                      [(parse-long ?face) ?roll]
-                     (or-join [?die ?roll ?result ?entry]
+                     (or-join [?roll ?result ?entry]
                        (and [(re-matches ?skill ?result) [_ ?name ?description]]
-                            [(hash-map :table/die ?die :table/roll ?roll :skill/name ?name
+                            [(com.shc.stars-without-numbers.chapters/label-ident "training" ?name) ?action]
+                            [(hash-map :table/roll ?roll :table/action ?action :skill/name ?name
                                        :skill/description ?description) ?entry])
                        (and [(not (clojure.string/includes? ?result ":"))]
-                            [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]))]
+                            [(com.shc.stars-without-numbers.chapters/label-ident "training" ?result) ?action]
+                            [(hash-map :table/roll ?roll :table/action ?action :table/result ?result) ?entry]))]
                    db #"(?m)^(d\d+) Bonus Skill\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$" #"(\w+): (.+)"))))
 
 (comment
   (bonus-skill-table db))
+
+(defn training-actions
+  "Character creation only. A fixed quick skill, a gain and an upgrade
+   have different prerequisites even when they mention the same skill."
+  {:query/book :stars-without-number :query/chapter :character-creation
+   :query/pages [4 27] :query/kind :entities
+   :resource/kind :collection :resource/entity :action
+   :resource/name "Training Skills and Attributes"}
+  [db]
+  (let [growth (attribute-growth-rules db)
+        [labels actions]
+        (d/q '[:find [?labels (distinct ?action)]
+               :in $ ?backgrounds ?quick ?psychic-rows ?bonus-rows
+                   ?catalog ?list ?before ?after ?label? ?combat ?separator ?growth ?upgrade ?skill
+               :where
+               [(q ?catalog $ ?list ?before ?after ?label? ?combat) [?ids ?groups]]
+               ;; Deduplicate the printed outcomes before resolving any choices.
+               [(q [:find (distinct ?text) .
+                    :in ?details ?packages ?disciplines ?bonuses
+                    :where
+                    (or-join [?text]
+                      (and [(seq ?details) [?bg ...]]
+                           [(get ?bg :background/free-skill) ?text])
+                      (and [(concat ?details ?packages) [?bg ...]]
+                           [(get ?bg :background/quick-skills) [?text ...]])
+                      (and [(seq ?details) [?bg ...]]
+                           (or-join [?bg ?table]
+                             [(get ?bg :background/growth) ?table]
+                             [(get ?bg :background/learning) ?table])
+                           [(get ?table :table/rows) [?row ...]]
+                           [(get ?row :table/result) ?text])
+                      (and [(seq ?disciplines) [?row ...]]
+                           [(get ?row :skill/name) ?name]
+                           [(get ?row :skill/level) ?level]
+                           [(str ?name "-" ?level) ?text])
+                      (and [(seq ?bonuses) [?row ...]]
+                           (or-join [?row ?text]
+                             [(get ?row :skill/name) ?text]
+                             [(get ?row :table/result) ?text])))]
+                   ?backgrounds ?quick ?psychic-rows ?bonus-rows) ?labels]
+               [(seq ?labels) [?label ...]]
+               [(com.shc.stars-without-numbers.chapters/label-ident "training" ?label) ?id]
+               (or-join [?label ?id ?ids ?groups ?action]
+                 (and [(re-matches ?growth ?label) [_ ?digits ?group]]
+                      [(parse-long ?digits) ?points]
+                      [(com.shc.stars-without-numbers.chapters/label-ident "attribute-group" ?group) ?ref]
+                      [(hash-map :db/ident ?id :action/name ?label :action/type :action/increase-attribute
+                                 :action/points ?points :action/attribute-group ?ref
+                                 :action/rule :swn.rule/attribute-growth) ?action])
+                 (and [(re-matches ?upgrade ?label) [_ ?from ?to]]
+                      [(parse-long ?from) ?required]
+                      [(parse-long ?to) ?level]
+                      [(hash-map :db/ident ?id :action/name ?label :action/type :action/upgrade-skill
+                                 :action/required-level ?required :action/level ?level) ?action])
+                 (and [(re-matches ?skill ?label) [_ ?name ?suffix]]
+                      (or-join [?suffix ?effect]
+                        (and [(empty? ?suffix)]
+                             [(hash-map :action/type :action/gain-skill
+                                        :action/rule :swn.rule/skill-training) ?effect])
+                        (and [(seq ?suffix)]
+                             [(subs ?suffix 1) ?digits]
+                             [(parse-long ?digits) ?level]
+                             [(hash-map :action/type :action/start-skill :action/level ?level) ?effect]))
+                      [(clojure.string/split ?name ?separator) ?named]
+                      [(get ?groups ?name ?named) ?names]
+                      [(q [:find (distinct ?ref) .
+                           :in [?option ...] ?index
+                           :where [(get ?index ?option :skill/unknown) ?ref]]
+                          ?names ?ids) ?options]
+                      [(assoc ?effect :db/ident ?id :action/name ?label :action/skills ?options) ?action]))]
+             db (:collection/items (background-details db))
+             (:table/rows (background-skills-table db))
+             (:table/rows (psychic-skill-table db))
+             (:table/rows (bonus-skill-table db))
+             skill-catalog-query skill-list-query < > #(str/ends-with? % ":")
+             (combat-skill-names growth) #" or "
+             #"\+(\d+) (.+)" #"Change a level-(\d+) skill you have to level-(\d+)"
+             #"([A-Za-z ]+)(-\d+|)")]
+    (when-not (and (seq labels)
+                   (= labels (set (map :action/name actions)))
+                   (= (count labels) (count (set (map :db/ident actions))))
+                   (every? (set (map :db/ident (:growth/groups growth)))
+                           (keep :action/attribute-group actions))
+                   (not-any? #{:skill/unknown} (mapcat :action/skills actions)))
+      (throw (ex-info "Unrecognized or ambiguous training outcome" {:labels labels})))
+    (resource #'training-actions
+              {:collection/items actions
+               :training/rule {:db/ident :swn.rule/skill-training
+                               :training/maximum 1
+                               :training/receipts
+                               #{{:receipt/number 1 :receipt/level 0}
+                                 {:receipt/number 2 :receipt/level 1}
+                                 {:receipt/number 3 :receipt/replacement :training/any-skill
+                                  :receipt/below-level 1}}}
+               :training/pick-count 2 :training/pick-from #{:background/learning}
+               :training/excluded-picks #{:training/any-skill}
+               :training/maximum-rolls 3 :training/roll-from #{:background/growth :background/learning}
+               :training/quick-includes-free? true})))
+
+(comment
+  (training-actions db))
 
 ;;; Psionics
 
@@ -1543,11 +1766,52 @@
                      [(re-find ?table ?text) [_ ?die ?rows]]
                      [(re-seq ?row ?rows) [[_ ?range ?result]]]
                      [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
-                     [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]]
+                     [(com.shc.stars-without-numbers.chapters/label-ident "torching" ?result) ?action]
+                     [(hash-map :table/roll ?roll :table/action ?action :table/result ?result) ?entry]]
                    db #"(?m)^(d\d+) Torching Result\n((?:\d[^\n]+\n)+)" #"(?m)^([\d-]+) (.+)$"))))
 
 (comment
   (torching-table db))
+
+(defn torching-actions
+  "Permanent consequences of torching. The threshold applies after the loss."
+  {:query/book :stars-without-number :query/chapter :psionics
+   :query/pages [31 31] :query/kind :entities
+   :resource/kind :collection :resource/entity :action :resource/name "Torching Result"}
+  [db]
+  (let [rows (:table/rows (torching-table db))
+        actions
+        (d/q '[:find (distinct ?action) .
+               :in [?row ...] ?loss ?choice
+               :where
+               [(get ?row :table/result) ?label]
+               [(get ?row :table/action) ?id]
+               (or-join [?label ?id ?action]
+                 (and [(= ?label "No harm is done by the torching")]
+                      [(hash-map :db/ident ?id :action/name ?label :action/type :action/no-harm) ?action])
+                 (and [(re-matches ?loss ?label) [_ ?n ?name]]
+                      [(parse-long ?n) ?points]
+                      [(com.shc.stars-without-numbers.chapters/label-ident "attribute" ?name) ?attr]
+                      [(hash-map :db/ident ?id :action/name ?label :action/type :action/lose-attribute
+                                 :action/points ?points :action/attribute ?attr
+                                 :action/rule :swn.rule/torching) ?action])
+                 (and [(re-matches ?choice ?label) [_ ?n]]
+                      [(parse-long ?n) ?points]
+                      [(hash-map :db/ident ?id :action/name ?label :action/type :action/lose-attribute
+                                 :action/points ?points :action/attribute-group :attribute-group/any-stat
+                                 :action/rule :swn.rule/torching) ?action]))]
+             rows #"Lose (\d+) point from your (\w+) score" #"Lose (\d+) point from an attribute you choose")]
+    (when-not (= (set (map :table/result rows)) (set (map :action/name actions)))
+      (throw (ex-info "Unrecognized torching outcome" {:rows rows})))
+    (resource #'torching-actions
+              {:collection/items actions
+               :torching/rule {:db/ident :swn.rule/torching
+                               :torching/permanent? true :torching/below 3
+                               :torching/feral-attribute :attribute/wisdom
+                               :torching/other-outcome :torching/dead-or-nonviable}})))
+
+(comment
+  (torching-actions db))
 
 ;;; Prose in reading order. Sidebar positions refer to printed pages.
 
@@ -1742,7 +2006,7 @@
                [(re-seq ?row ?body) [[_ ?range ?raw]]]
                [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
                [(?clean ?raw) ?result]
-               [(hash-map :table/name ?title :table/die ?die
+               [(hash-map :table/name ?title
                           :table/roll ?roll :table/result ?result) ?entry]]
              db tables #"(?ms)^(\d+(?:-\d+)?) (.*?)(?=^\d+(?:-\d+)? |\z)" prose)))
 
@@ -1779,7 +2043,7 @@
                [(?slug ?label) ?field]
                [(keyword ?namespace ?field) ?key]
                [(?decode ?cell) ?result]
-               [(hash-map :table/die ?die :table/roll ?roll :table/name ?key
+               [(hash-map :table/roll ?roll :table/name ?key
                           :table/result ?result) ?entry]]
              db page-runs page table-ns headings keyword? #(= "Behavioral Traits" %) #(not= "1" %) normalize-label
              #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))))
@@ -1820,7 +2084,7 @@
                       [(com.shc.stars-without-numbers.chapters/attribute-score-range ?span) [?i ...]]
                       [(?format ?value) ?outcome]
                       [(?format ?header) ?column]
-                      [(hash-map :table/name ?column :table/die ?d10 :table/roll ?i
+                      [(hash-map :table/name ?column :table/roll ?i
                                  :table/result ?outcome) ?child]]
                      ?rows ?left-die ?left ?right-die ?right ?decode) ?columns]
                  [(q [:find (distinct ?table) .
@@ -1830,7 +2094,7 @@
                       [(hash-map :resource/kind :table :table/kind :dice :table/name ?column
                                  :table/columns ?labels :table/die ?d10 :table/rows ?outcomes) ?table]]
                      ?columns) ?children]
-                 [(hash-map :table/name ?name :table/die ?die :table/roll ?roll
+                 [(hash-map :table/name ?name :table/roll ?roll
                             :table/result ?result :table/tables ?children) ?entry]]
                db page-runs page keyword? #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))]
     (dice-table title [die rows])))
@@ -1879,6 +2143,46 @@
 
 (comment
   (systems-rules db))
+
+(defn focus-advancement-rules
+  "Focus levels and the value of a first-level skill bonus during advancement."
+  {:query/book :stars-without-number :query/chapter :systems
+   :query/pages [57 57] :query/kind :entities
+   :resource/kind :rule :resource/entity :focus :resource/name "Choose New Foci"}
+  [db]
+  (let [rule
+        (d/q '[:find ?rule .
+               :in $ ?section ?paragraphs ?levels ?digits ?points ?maximum ?numbers ?parse
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-find ?section ?text) [_ ?body]]
+               [(?paragraphs ?body) [?when ?bonus ?credit]]
+               [(re-find ?levels ?when) [_ ?list]]
+               [(re-seq ?digits ?list) ?values]
+               [(?parse ?values) ?eligible]
+               [(re-find ?points ?bonus) [_ ?word]]
+               [(get ?numbers ?word) ?amount]
+               [(re-find ?maximum ?credit) [_ ?level]]
+               [(parse-long ?level) ?cap]
+               [(clojure.string/includes? ?bonus "even if they aren’t high-enough level") ?exception]
+               [(clojure.string/includes? ?credit "remain as credit") ?carry]
+               [(hash-map :db/ident :swn.rule/focus-advancement
+                          :focus-advancement/character-levels ?eligible
+                          :focus-advancement/skill-points ?amount
+                          :focus-advancement/waives-minimum-level? ?exception
+                          :focus-advancement/carries-credit? ?carry
+                          :focus-advancement/other-skill-at-level ?cap) ?rule]]
+             db #"(?ms)^Choose New Foci\n(.*?)^New Skill$" paragraphs
+             #"At levels ([\d, and]+) a PC" #"\d+"
+             #"counts as (\w+) skill points"
+             #"already at level-(\d+), .* on any other skill"
+             {"three" 3} #(mapv parse-long %))]
+    (when-not (:focus-advancement/skill-points rule)
+      (throw (ex-info "Missing focus advancement rules" {:page 57})))
+    (resource #'focus-advancement-rules rule)))
+
+(comment
+  (focus-advancement-rules db))
 
 (defn skill-check-difficulties
   {:query/book :stars-without-number :query/chapter :systems
@@ -2369,7 +2673,7 @@
                      [(re-find ?table ?text) [_ ?die ?body]]
                      [(re-seq ?row ?body) [[_ ?face ?name ?type]]]
                      [(parse-long ?face) ?roll]
-                     [(hash-map :table/die ?die :table/roll ?roll
+                     [(hash-map :table/roll ?roll
                                 :ship-crisis/name ?name :ship-crisis/type ?type) ?entry]]
                    db #"(?m)^(d10) Ship Crisis Type\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+) (\w+)$")
                   "Type")))
@@ -2460,7 +2764,7 @@
                      [(partition 2 ?cells) [[?number ?name]]]
                      [(parse-long ?number) ?face]
                      [(get {0 100} ?face ?face) ?roll]
-                     [(hash-map :table/die ?die :table/roll ?roll :world-tag/name ?name) ?entry]]
+                     [(hash-map :table/roll ?roll :world-tag/name ?name) ?entry]]
                    db #"(?ms)^(d100) Tag d100 Tag d100 Tag d100 Tag\n(.*?)^Assigning World Tags"
                    #"(?m)^(\d+) (.+?) (2[6-9]|[34]\d|50) (.+?) (5[1-9]|6\d|7[0-5]) (.+?) (\d+) (.+)$"))))
 
@@ -2521,7 +2825,7 @@
                    [(re-seq ?table ?text) [[_ ?title ?die ?rows]]]
                    [(re-seq ?row ?rows) [[_ ?range ?result]]]
                    [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
-                   [(hash-map :table/name ?title :table/die ?die :table/roll ?roll
+                   [(hash-map :table/name ?title :table/roll ?roll
                               :table/result ?result) ?entry]]
                  db #"(?ms)^16[02468]• ([^\n]+)\n.*?^(2d6) Type\n((?:\d[^\n]*\n)+)"
                  #"(?m)^([\d-]+) (.+)$"))))
@@ -2657,7 +2961,7 @@
                      [(re-seq ?row ?body) [[_ ?digits ?raw]]]
                      [(parse-long ?digits) ?roll]
                      [(?clean ?raw) ?description]
-                     [(hash-map :table/die ?die :table/roll ?roll :adventure-seed/description ?description) ?entry]]
+                     [(hash-map :table/roll ?roll :adventure-seed/description ?description) ?entry]]
                    db "d100" #"(?ms)^186• Adventure Seeds\n(.*?)^An Example of Adventure Creation •191" running-head
                    #"(?ms)^(\d+)\.\t\h*(.*?)(?=^\d+\.\t|\z)" prose))))
 
@@ -2792,7 +3096,7 @@
                      [(re-seq ?row ?body) [[_ ?digits ?effect ?onset ?duration]]]
                      [(parse-long ?digits) ?roll]
                      [(clojure.string/replace ?effect ?wrap " ") ?poison]
-                     [(hash-map :table/die ?die :table/roll ?roll :poison/effect ?poison
+                     [(hash-map :table/roll ?roll :poison/effect ?poison
                                 :poison/onset ?onset :poison/duration ?duration) ?entry]]
                    db #"(?ms)^(d6) Poison Onset Duration\n(.*?)^You can roll"
                    #"(?ms)^(\d) (.*?)\s(Instant|1(?:d6)? \w+) (1(?:0|d6)? \w+)$" #"\s+")
@@ -2819,7 +3123,7 @@
                      [(= ?title ?name)]
                      [(parse-long ?digits) ?roll]
                      [(?clean ?raw) ?description]
-                     [(hash-map :table/die ?die :table/roll ?roll :lens/name ?name
+                     [(hash-map :table/roll ?roll :lens/name ?name
                                 :lens/description ?description) ?entry]]
                    db #"(?ms)^(d20) Lens d20 Lens\n((?:\d[^\n]+\n)+)(.*?)^Aliens •207"
                    #"(\d+) (\w+)" running-head #"(?ms)^([A-Z]\w+)\n(.*?)(?=^[A-Z]\w+$|\z)" prose))))
@@ -2985,15 +3289,15 @@
                    [(re-seq ?group ?body) [[_ ?letters ?rows]]]
                    [(clojure.string/replace ?letters "\n" "") ?language]
                    [(re-seq ?row ?rows) [[_ ?faces ?male ?female ?surname ?low ?a ?high ?b]]]
-                   (or-join [?die ?language ?faces ?male ?female ?surname ?low ?a ?high ?b ?title ?entry]
+                   (or-join [?language ?faces ?male ?female ?surname ?low ?a ?high ?b ?title ?entry]
                      (and [(identity "Male Female Surname") ?title]
                           [(com.shc.stars-without-numbers.chapters/attribute-score-range ?faces) [?roll ...]]
-                          [(hash-map :name/language ?language :table/name ?title :table/die ?die :table/roll ?roll
+                          [(hash-map :name/language ?language :table/name ?title :table/roll ?roll
                                      :name/male ?male :name/female ?female :name/surname ?surname) ?entry])
                      (and [(identity "Place") ?title]
                           [(hash-map ?low ?a ?high ?b) [[?range ?place]]]
                           [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
-                          [(hash-map :name/language ?language :table/name ?title :table/die ?die :table/roll ?roll
+                          [(hash-map :name/language ?language :table/name ?title :table/roll ?roll
                                      :name/place ?place) ?entry]))]
                  db "d100" #"(?ms)^Name Generators •239\h*\n(.*?)^244•"
                  #"(?m)^((?:[a-zA-Z]\n)+)((?:\d.+\n)+)"
@@ -3021,7 +3325,7 @@
                    [(re-seq ?tables ?body) [[_ ?die ?name ?rows]]]
                    [(re-seq ?row ?rows) [[_ ?digits ?result]]]
                    [(parse-long ?digits) ?roll]
-                   [(hash-map :table/group ?group :table/name ?name :table/die ?die
+                   [(hash-map :table/group ?group :table/name ?name
                               :table/roll ?roll :table/result ?result) ?entry]]
                  db #"(?ms)^(One-Roll [^\n•]+?)\n(.*?)(?=^One-Roll [^\n]+?$|^246•|^Na$)"
                  #"(?m)^(d\d+) (.+)\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$"))))
@@ -3089,13 +3393,24 @@
 (defn backgrounds
   "Join the d20 rows to their details by name, preserving both descriptions."
   [db]
-  (let [details (into {} (map (juxt :background/name identity))
-                      (:collection/items (background-details db)))]
-    (->> (background-table db)
-         :table/rows
-         (sort-by :table/roll)
-         (mapv (fn [{:background/keys [name description] :as entry}]
-                 (merge entry {:background/blurb description} (details name)))))))
+  (->> (d/q '[:find [?background ...]
+              :in ?rows ?details
+              :where
+              [(q [:find ?name ?detail
+                   :in [?detail ...]
+                   :where [(get ?detail :background/name) ?name]]
+                  ?details) ?pairs]
+              [(into {} ?pairs) ?by-name]
+              [(seq ?rows) [?row ...]]
+              [(get ?row :background/name) ?name]
+              [(get ?row :background/description) ?blurb]
+              [(get ?by-name ?name {}) ?detail]
+              [(assoc ?row :background/blurb ?blurb) ?entry]
+              [(merge ?entry ?detail) ?background]]
+            (:table/rows (background-table db))
+            (:collection/items (background-details db)))
+       (sort-by :table/roll)
+       vec))
 
 (comment
   (backgrounds db))
