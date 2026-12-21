@@ -99,6 +99,40 @@ An individual row can therefore come from a neighboring page.
 
 ## Reading results
 
+Every discoverable query returns one EDN map. Read its `:resource/name`,
+`:resource/kind`, `:resource/query` and, where defined, `:resource/entity`
+without looking up the var. The printed range in `:source/pages` describes
+the main records. The book and chapter are in `:source/book` and
+`:source/chapter`. A heading can describe several queries, so use the
+query symbol to distinguish them.
+
+| Resource | Access the contents |
+|---|---|
+| Single table | `:table/rows` |
+| Group of tables | `:table/tables` |
+| Collection | `:collection/items` |
+| Character creation | `:sequence/steps` |
+| Timeline | `:sequence/events` |
+| Rule sections | `:sections/items` |
+| Attribute growth | `:growth/attributes`, `:growth/maximum`, `:growth/split-bonus` |
+
+```clojure
+(let [summary (ch/character-creation-steps snapshot)]
+  [(:resource/name summary)
+   (:resource/description summary)
+   (first (:sequence/steps summary))])
+
+(map :skill/name (:collection/items (ch/skills snapshot)))
+(map :table/name (:table/tables (ch/general-equipment snapshot)))
+```
+
+The eight resources with a separate introduction use the same PDF
+patterns as the chapter prose. Their `:resource/description` retains
+paragraph breaks. Check `:source/description-page` when the introduction
+precedes the data, as with class descriptions on pages 17–18 and their
+introduction on page 16. Other names come from printed labels, section
+headings or chapter titles in this edition.
+
 - Read a single table through `:table/rows`. For example,
   `(:table/rows (ch/armor-items snapshot))` gives the armor records.
   Every parent has `:resource/kind :table`, a `:table/kind` of `:lookup`,
@@ -109,24 +143,25 @@ An individual row can therefore come from a neighboring page.
 - `:table/notes` holds extracted footnotes and selected explanations
   of units or symbols. Some labels come from edition-specific match
   patterns. An absent note does not guarantee the book has no related rules.
-- `general-equipment`, `hacking-modifiers` and `npcs` now return sets
-  of tables. `name-generators` separates personal names and places per
+- `general-equipment`, `hacking-modifiers` and `npcs` return groups
+  under `:table/tables`. `name-generators` separates personal names and places per
   language. Read the base difficulty of a spike drill from
   `:spike-drill/base-difficulty` and the eight adjustments from `:table/rows`.
-- `character-creation-steps` and `timeline` return ordered vectors. The
-  timeline preserves the source order of events in the same year.
-- Sort rules by `(juxt :section/page :section/index)`. Each section has a
+- Each `:sequence/steps` entry has `:step/number` and `:step/description`.
+  Both sequences are vectors. The timeline preserves source order within a year.
+- Sort `:sections/items` by `(juxt :section/page :section/index)`. Each section has a
   `:section/title` and an ordered vector of `:section/paragraphs`. Later
   chapters keep page continuations on their printed page. Some sections
   include text from nearby tables. Use the dedicated table queries for rows.
-- `skills` and `psychic-skills` return `:character-creation/skill-list` and
-  `:character-creation/psychic-skills` respectively. Each contains a set of
-  maps with `:skill/name` and `:skill/description`.
+- For `skills` and `psychic-skills`, the former heading keys
+  `:character-creation/skill-list` and `:character-creation/psychic-skills`
+  are now values of `:resource/key`. Both store their skill maps in
+  `:collection/items` with `:skill/name` and `:skill/description`.
 - A dice table has a `:table/die` string and a `:table/rows` set. For example,
   `(:table/rows (ch/background-table snapshot))` returns the twenty backgrounds.
   Each row retains `:table/die` and integer `:table/roll`. Keep both outcomes
   for roll 16 in the spike drill mishap table on printed page 111.
-- Queries covering several tables return a set of table maps, distinguished
+- Queries covering several tables put a set under `:table/tables`, distinguished
   by fields such as `:table/name`, `:class/style` or `:name/language`.
   `page-tables` adds `:table/query` to each table. Reference tables have no die.
 - Background Growth and Learning each contain one table. For linked rolls,
