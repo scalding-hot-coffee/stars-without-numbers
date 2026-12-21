@@ -266,3 +266,132 @@ from the separate skill cost table. No character state is changed.
      catalog :focus/sniper advancement costs 1)
 ;; => #{[:skill/shoot 2 3]}
 ```
+
+## Classes and foci
+
+Use these queries on the same snapshot. All page references below are printed.
+
+| Query | Facts |
+|---|---|
+| `classes` | Four starting profiles on pages 17–18. Each class has a `:db/ident`. Adventurer also names three partial class entities and the number to choose. |
+| `class-abilities` | Six records keyed by `:ability/class`. A full class and its partial version have distinct IDs. |
+| `class-advancement-rules` | Common HP, saves, skill points and psychic advancement on pages 56–57. |
+| `focus-selection-rules` | General starting allowance, stacking and upgrades on page 19. |
+| `foci` | Printed descriptions and levels, including eligibility restrictions and unlevelled Unique Gift. |
+| `focus-benefits` | 48 level records from pages 20–23. Join `:focus-benefit/focus` to a focus ID and select `:focus-benefit/level`. |
+| `focus-skill-bonuses` | The 21 bonus skill choices, linked to creation and advancement rules. |
+
+For an Adventurer, keep the base profile and join the abilities of the two
+selected partial classes. A Partial Warrior adds cumulative attack increments
+at levels 1 and 5. A Warrior's printed `:class/starting-hp-roll` already
+includes the first +2. Count that bonus only once. The advancement fields
+describe a fresh roll of all hit dice, with a Constitution modifier and
+minimum on each die. The bonus for Die Hard is separate.
+
+A focus with multiple candidate skills grants a single pick. Apply class
+restrictions to the candidates. For example, the following join limits a
+Partial Psychic to its initial discipline while leaving the full Psychic's
+choices open.
+
+```clojure
+(d/q '[:find ?class ?skill
+       :in [?focus ...] [?bonus ...] [?ability ...] ?initial
+       :where
+       [(get ?focus :db/ident) ?id]
+       [(= ?id :focus/psychic-training)]
+       [(get ?bonus :focus-bonus/focus) ?id]
+       [(get ?bonus :focus-bonus/skills) [?skill ...]]
+       [(get ?focus :focus/required-classes) [?class ...]]
+       [(get ?ability :ability/class) ?class]
+       [(get ?ability :psychic/restricted?) ?restricted]
+       [(get ?focus :focus/partial-psychic-initial-only?) ?limited]
+       (or-join [?restricted ?limited ?skill]
+         [(false? ?restricted)]
+         (and [(true? ?restricted)] [(true? ?limited)] [(= ?skill ?initial)]))]
+     (:collection/items (ch/foci snapshot)) (:collection/items (ch/focus-skill-bonuses snapshot))
+     (:collection/items (ch/class-abilities snapshot)) :skill/telepathy)
+```
+
+Each benefit retains its printed text. Specific numeric values, restrictions
+and timing are queryable facts. Situational judgments such as whether a
+request is unreasonable or whether a background fits a focus still depend
+on the text and GM. The weapon restriction for Armsman and Gunslinger
+applies only to using their benefits together on thrown weapons.
+
+## Structured rules across the book
+
+The PDF remains the source for descriptions and printed cells. A rule query
+adds facts that can answer a specific question. Coverage here means that the
+listed facts are available. Other conditions can still require reading the text.
+
+| Chapter | Queryable examples | Limits and follow-up |
+| --- | --- | --- |
+| Character Creation | Background outcomes, class choices, focus benefits and skill restrictions | Check situational benefits and interactions individually. |
+| Psionics | Six disciplines, 30 core levels, 63 technique effects, Effort and System Strain | Distinguish base cost, surcharges and waivers. Destination safety remains situational. |
+| Systems | Three saves, four action types, eleven common actions, checks, injuries and hazards | Keep conflicting rulings. Page 50 calls dropping an item Instant. The summary on page 59 says On Turn. |
+| Equipment and Vehicles | Encumbrance, range, Shock, burst fire, suppression and reload exceptions | Vehicle, cyberware and fitting effects still need individual treatment. |
+| Starships | Crew bounds for 12 hulls, qualities for 19 weapons, fighter modifiers and ammunition scaling | Follow up on drill conditions, command actions, repairs and individual fittings. |
+| The History of Space | Ordered events and years | Narrative context stays in the text. |
+| Sector Creation | Star placement parameters, world tag counts, world tables and tag details | Route selection and world-specific exceptions need separate review. |
+| Adventure Creation | Basic and slower XP awards, reward tables and seeds | Award triggers and alternate pacing depend on campaign choices. |
+| Xenobestiary | Movement, saves and attack counts for 19 humans, seven robots and eight beasts | Special attacks, poison effects and creature abilities still use prose. |
+| Factions | Attack and defense ratings, counter damage and permission codes for 75 assets | Five special attack outcomes need asset-specific interpretation. Check turn actions and upkeep separately. |
+| Game Master Resources | Trade prices, bargaining and loss checks, names and one-roll tables | Salvage and conversion guidance still require text. |
+
+### Join two chapters
+
+The technique description says which save applies. The saving throw section
+supplies the attribute choices. Keep these separate so the pair only has to
+be defined once. Run this with a populated SWN database value named
+`snapshot` and the namespace aliases below.
+
+```clojure
+(require '[com.shc.stars-without-numbers.chapters :as ch]
+         '[datalevin.core :as d])
+
+(d/q '[:find ?pair
+       :in [?effect ...] [?save ...]
+       :where
+       [(get ?effect :technique-effect/technique) ?technique]
+       [(= ?technique :technique/telepathic-assault)]
+       [(get ?effect :technique/save) ?id]
+       [(get ?save :db/ident) ?id]
+       [(get ?save :save/best-modifier-from) ?pair]]
+     (:collection/items (ch/technique-effects snapshot))
+     (:collection/items (ch/saving-throws snapshot)))
+;; => #{[#{:attribute/wisdom :attribute/charisma}]}
+```
+
+### Interpret a table footnote
+
+On page 67 the Musket magazine reads `1@`. The table retains that exact
+cell and the note. The effect query adds the round count and reload cost.
+These projections show the same weapon at both stages.
+
+```clojure
+(d/q '[:find ?name ?raw
+       :in [?row ...]
+       :where
+       [(get ?row :weapon/name) ?name]
+       [(= ?name "Musket")]
+       [(get ?row :weapon/magazine) ?raw]]
+     (:table/rows (ch/ranged-weapons snapshot)))
+;; => #{["Musket" "1@"]}
+
+(d/q '[:find ?name ?raw ?rounds
+       :in [?row ...]
+       :where
+       [(get ?row :reload/main-actions) ?cost]
+       [(= ?cost 2)]
+       [(get ?row :weapon/name) ?name]
+       [(get ?row :weapon/magazine) ?raw]
+       [(get ?row :magazine/rounds) ?rounds]]
+     (:collection/items (ch/ranged-weapon-effects snapshot)))
+;; => #{["Crude Pistol" "1@" 1] ["Musket" "1@" 1]}
+```
+
+For tables, compare every enriched row projected onto its original keys
+with the original set and count. For abilities, check references across
+queries. For exceptions, test both sides. For instance, Effortless
+Apportation waives the base cost and leaves Burdened Apportation's extra
+point committed for the day. No dice are rolled by these queries.
