@@ -243,6 +243,9 @@
 
 (comment
   (mapv (comp :name meta) (query-vars {}))
+  (mapv (comp :name meta) (query-vars {:table/kind :dice}))
+  (mapv (comp :name meta) (query-vars {:query/embedded-tables :dice}))
+  (mapv (comp :name meta) (query-vars {:resource/entity :skill}))
   (mapv (comp :name meta) (query-vars {:query/chapter :psionics}))
 
   (into {} (for [v (query-vars {:query/chapter :psionics})]
@@ -251,224 +254,238 @@
 (defn character-creation-steps
   "Numbered steps and their full descriptions across printed pages 4–5."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [4 5] :query/kind :entities}
+   :query/pages [4 5] :query/kind :entities
+   :resource/kind :sequence :resource/entity :step}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?section-title ?marker?
-         :where
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
-         ;; Follow the outline action to its named destination.
-         [(q [:find ?name .
-              :in $ ?heading
+  (->> (d/q '[:find ?step ?entry
+              :in $ ?section-title ?marker?
               :where
-              [?chapter-title :COSString/getString "Character Creation"]
-              [?chapter :COSDictionary/Title ?chapter-title]
-              [?parent :COSObject/getObject ?chapter]
-              [?section :COSDictionary/Parent ?parent]
-              [?section :COSDictionary/Title ?title]
-              [?title :COSString/getString ?heading]
-              [?section :COSDictionary/A ?action-ref]
-              [?action-ref :COSObject/getObject ?action]
-              [?action :COSDictionary/S :GoTo]
-              [?action :COSDictionary/D ?destination]
-              [?destination :COSString/getString ?name]]
-             $ ?section-title) ?name]
-
-         ;; The Names array alternates names and destinations.
-         [(q [:find [?names ?name-index]
-              :in $ ?name
-              :where
-              [?name-cell :COSString/getString ?name]
-              [?names :COSDictionary/Names ?name-cell]
-              [?name-cell :schema/index ?name-index]]
-             $ ?name) [?names ?name-index]]
-         [(inc ?name-index) ?destination-index]
-         [(q [:find ?page .
-              :in $ ?names ?destination-index
-              :where
-              [?names :COSDictionary/Names ?target]
-              [?target :schema/index ?destination-index]
-              [?target :schema/items ?first]
-              [?first :schema/index 0]
-              [?first :schema/items ?page-ref]
-              [?page-ref :COSObject/getObject ?page-dict]
-              [?page :PDPage/getCOSObject ?page-dict]]
-             $ ?names ?destination-index) ?page]
-
-         [?page :schema/index ?first-page]
-         [(keyword ?namespace "step") ?step-key]
-         [(keyword ?namespace "description") ?description-key]
-
-         ;; Printed pages 4–5. Start at the body font change before the first
-         ;; number on each page, stopping at ET before the placed sheet.
-         [(q [:find ?position ?text
-              :in $ ?first-page ?step-label?
-              :where
-              [(inc ?first-page) ?next-page]
-              [(vector ?first-page ?next-page) [?page-index ...]]
-              [?doc :PDDocument/getPages ?body-page]
-              [?body-page :schema/index ?page-index]
-              [(q [:find (min ?i) .
-                   :in $ ?body-page ?numbered?
+              [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
+              ;; Follow the outline action to its named destination.
+              [(q [:find ?name .
+                   :in $ ?heading
                    :where
-                   [?body-page :PDFStreamParser/parse ?label]
-                   [?label :COSString/getString ?value]
-                   [(?numbered? ?value)]
-                   [?label :schema/index ?i]]
-                  $ ?body-page ?step-label?) ?anchor]
-              [(q [:find (max ?i) .
-                   :in $ ?body-page ?anchor
-                   :where
-                   [?body-page :PDFStreamParser/parse ?begin]
-                   [?begin :Operator/getName "Tf"]
-                   [?begin :schema/index ?i]
-                   [(< ?i ?anchor)]]
-                  $ ?body-page ?anchor) ?start]
-              [(q [:find (min ?i) .
-                   :in $ ?body-page ?anchor
-                   :where
-                   [?body-page :PDFStreamParser/parse ?end]
-                   [?end :Operator/getName "ET"]
-                   [?end :schema/index ?i]
-                   [(> ?i ?anchor)]]
-                  $ ?body-page ?anchor) ?stop]
+                   [?chapter-title :COSString/getString "Character Creation"]
+                   [?chapter :COSDictionary/Title ?chapter-title]
+                   [?parent :COSObject/getObject ?chapter]
+                   [?section :COSDictionary/Parent ?parent]
+                   [?section :COSDictionary/Title ?title]
+                   [?title :COSString/getString ?heading]
+                   [?section :COSDictionary/A ?action-ref]
+                   [?action-ref :COSObject/getObject ?action]
+                   [?action :COSDictionary/S :GoTo]
+                   [?action :COSDictionary/D ?destination]
+                   [?destination :COSString/getString ?name]]
+                  $ ?section-title) ?name]
 
-              [?body-page :PDFStreamParser/parse ?token]
-              [?token :schema/index ?index]
-              [(< ?start ?index ?stop)]
-              [(vector ?page-index ?index) ?position]
-              ;; Tj stores a string. TJ interleaves fragments and spacing.
-              (or-join [?token ?text]
-                [?token :COSString/getString ?text]
-                (and [?token :schema/vector :schema/items]
-                     [(q [:find ?offset ?fragment
-                          :in $ ?token
-                          :where
-                          [?token :schema/items ?part]
-                          [?part :schema/index ?offset]
-                          [?part :COSString/getString ?fragment]]
-                         $ ?token) ?parts]
-                     [(into (sorted-map) ?parts) ?ordered]
-                     [(vals ?ordered) ?fragments]
-                     [(clojure.string/join ?fragments) ?text]))
-              ;; Discretionary line-break hyphens are separate text runs.
-              [(not= ?text "-")]]
-             $ ?first-page ?marker?) ?runs]
-         [(into (sorted-map) ?runs) ?ordered]
-         [(vals ?ordered) ?strings]
-         ;; Group after joining the pages so step 11 keeps its continuation.
-         [(partition-by ?marker? ?strings) ?groups]
-         [(rest ?groups) ?numbered]
-         [(partition 2 ?numbered) [[?label ?body]]]
-         [(first ?label) ?number]
-         [(clojure.string/replace ?number "." "") ?digits]
-         [(parse-long ?digits) ?step]
-         [(clojure.string/join ?body) ?raw]
-         [(clojure.string/trim ?raw) ?trimmed]
-         ;; Decode punctuation from the book's font encoding.
-         [(clojure.string/escape ?trimmed {\™ "’" \Š "—" \ﬁ "“" \ﬂ "”"}) ?description]
-         [(hash-map ?step-key ?step ?description-key ?description) ?entry]]
-       db "Summary of Character Creation" #(boolean (re-matches #"\d+\." %))))
+              ;; The Names array alternates names and destinations.
+              [(q [:find [?names ?name-index]
+                   :in $ ?name
+                   :where
+                   [?name-cell :COSString/getString ?name]
+                   [?names :COSDictionary/Names ?name-cell]
+                   [?name-cell :schema/index ?name-index]]
+                  $ ?name) [?names ?name-index]]
+              [(inc ?name-index) ?destination-index]
+              [(q [:find ?page .
+                   :in $ ?names ?destination-index
+                   :where
+                   [?names :COSDictionary/Names ?target]
+                   [?target :schema/index ?destination-index]
+                   [?target :schema/items ?first]
+                   [?first :schema/index 0]
+                   [?first :schema/items ?page-ref]
+                   [?page-ref :COSObject/getObject ?page-dict]
+                   [?page :PDPage/getCOSObject ?page-dict]]
+                  $ ?names ?destination-index) ?page]
+
+              [?page :schema/index ?first-page]
+              [(keyword ?namespace "step") ?step-key]
+              [(keyword ?namespace "description") ?description-key]
+
+              ;; Printed pages 4–5. Start at the body font change before the first
+              ;; number on each page, stopping at ET before the placed sheet.
+              [(q [:find ?position ?text
+                   :in $ ?first-page ?step-label?
+                   :where
+                   [(inc ?first-page) ?next-page]
+                   [(vector ?first-page ?next-page) [?page-index ...]]
+                   [?doc :PDDocument/getPages ?body-page]
+                   [?body-page :schema/index ?page-index]
+                   [(q [:find (min ?i) .
+                        :in $ ?body-page ?numbered?
+                        :where
+                        [?body-page :PDFStreamParser/parse ?label]
+                        [?label :COSString/getString ?value]
+                        [(?numbered? ?value)]
+                        [?label :schema/index ?i]]
+                       $ ?body-page ?step-label?) ?anchor]
+                   [(q [:find (max ?i) .
+                        :in $ ?body-page ?anchor
+                        :where
+                        [?body-page :PDFStreamParser/parse ?begin]
+                        [?begin :Operator/getName "Tf"]
+                        [?begin :schema/index ?i]
+                        [(< ?i ?anchor)]]
+                       $ ?body-page ?anchor) ?start]
+                   [(q [:find (min ?i) .
+                        :in $ ?body-page ?anchor
+                        :where
+                        [?body-page :PDFStreamParser/parse ?end]
+                        [?end :Operator/getName "ET"]
+                        [?end :schema/index ?i]
+                        [(> ?i ?anchor)]]
+                       $ ?body-page ?anchor) ?stop]
+
+                   [?body-page :PDFStreamParser/parse ?token]
+                   [?token :schema/index ?index]
+                   [(< ?start ?index ?stop)]
+                   [(vector ?page-index ?index) ?position]
+                   ;; Tj stores a string. TJ interleaves fragments and spacing.
+                   (or-join [?token ?text]
+                     [?token :COSString/getString ?text]
+                     (and [?token :schema/vector :schema/items]
+                          [(q [:find ?offset ?fragment
+                               :in $ ?token
+                               :where
+                               [?token :schema/items ?part]
+                               [?part :schema/index ?offset]
+                               [?part :COSString/getString ?fragment]]
+                              $ ?token) ?parts]
+                          [(into (sorted-map) ?parts) ?ordered]
+                          [(vals ?ordered) ?fragments]
+                          [(clojure.string/join ?fragments) ?text]))
+                   ;; Discretionary line-break hyphens are separate text runs.
+                   [(not= ?text "-")]]
+                  $ ?first-page ?marker?) ?runs]
+              [(into (sorted-map) ?runs) ?ordered]
+              [(vals ?ordered) ?strings]
+              ;; Group after joining the pages so step 11 keeps its continuation.
+              [(partition-by ?marker? ?strings) ?groups]
+              [(rest ?groups) ?numbered]
+              [(partition 2 ?numbered) [[?label ?body]]]
+              [(first ?label) ?number]
+              [(clojure.string/replace ?number "." "") ?digits]
+              [(parse-long ?digits) ?step]
+              [(clojure.string/join ?body) ?raw]
+              [(clojure.string/trim ?raw) ?trimmed]
+              ;; Decode punctuation from the book's font encoding.
+              [(clojure.string/escape ?trimmed {\™ "’" \Š "—" \ﬁ "“" \ﬂ "”"}) ?description]
+              [(hash-map ?step-key ?step ?description-key ?description) ?entry]]
+            db "Summary of Character Creation" #(boolean (re-matches #"\d+\." %)))
+       (into (sorted-map))
+       vals
+       vec))
 
 (comment
   (character-creation-steps db))
 
+;; Column labels are in printed order. Keep units and punctuation intact.
+(defn- table [kind columns rows]
+  {:resource/kind :table :table/kind kind :table/name (first columns)
+   :table/columns columns :table/rows rows})
+
+(defn- dice-table [title [die rows] & labels]
+  (assoc (table :dice (into [die title] labels) rows) :table/name title :table/die die))
+
 (defn attribute-effects-table
   "Attribute effect rows, keyed by normalized section title and column header."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [6 6] :query/kind :table}
+   :query/pages [6 6] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :attribute}
   [db]
-  (d/q '[:find [?entry ...]
-         :in $ ?section-title ?left-label ?right-label
-         :where
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
-         ;; Follow the outline action to its named destination.
-         [(q [:find ?name .
-              :in $ ?heading
-              :where
-              [?chapter-title :COSString/getString "Character Creation"]
-              [?chapter :COSDictionary/Title ?chapter-title]
-              [?parent :COSObject/getObject ?chapter]
-              [?section :COSDictionary/Parent ?parent]
-              [?section :COSDictionary/Title ?title]
-              [?title :COSString/getString ?heading]
-              [?section :COSDictionary/A ?action-ref]
-              [?action-ref :COSObject/getObject ?action]
-              [?action :COSDictionary/S :GoTo]
-              [?action :COSDictionary/D ?destination]
-              [?destination :COSString/getString ?name]]
-             $ ?section-title) ?name]
+  (table :reference ["Attribute" "Affects...."]
+    (d/q '[:find [?entry ...]
+           :in $ ?section-title ?left-label ?right-label
+           :where
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
+           ;; Follow the outline action to its named destination.
+           [(q [:find ?name .
+                :in $ ?heading
+                :where
+                [?chapter-title :COSString/getString "Character Creation"]
+                [?chapter :COSDictionary/Title ?chapter-title]
+                [?parent :COSObject/getObject ?chapter]
+                [?section :COSDictionary/Parent ?parent]
+                [?section :COSDictionary/Title ?title]
+                [?title :COSString/getString ?heading]
+                [?section :COSDictionary/A ?action-ref]
+                [?action-ref :COSObject/getObject ?action]
+                [?action :COSDictionary/S :GoTo]
+                [?action :COSDictionary/D ?destination]
+                [?destination :COSString/getString ?name]]
+               $ ?section-title) ?name]
 
-         ;; The Names array alternates names and destinations.
-         [(q [:find [?names ?name-index]
-              :in $ ?name
-              :where
-              [?name-cell :COSString/getString ?name]
-              [?names :COSDictionary/Names ?name-cell]
-              [?name-cell :schema/index ?name-index]]
-             $ ?name) [?names ?name-index]]
-         [(inc ?name-index) ?destination-index]
-         [(q [:find ?page .
-              :in $ ?names ?destination-index
-              :where
-              [?names :COSDictionary/Names ?target]
-              [?target :schema/index ?destination-index]
-              [?target :schema/items ?first]
-              [?first :schema/index 0]
-              [?first :schema/items ?page-ref]
-              [?page-ref :COSObject/getObject ?page-dict]
-              [?page :PDPage/getCOSObject ?page-dict]]
-             $ ?names ?destination-index) ?page]
+           ;; The Names array alternates names and destinations.
+           [(q [:find [?names ?name-index]
+                :in $ ?name
+                :where
+                [?name-cell :COSString/getString ?name]
+                [?names :COSDictionary/Names ?name-cell]
+                [?name-cell :schema/index ?name-index]]
+               $ ?name) [?names ?name-index]]
+           [(inc ?name-index) ?destination-index]
+           [(q [:find ?page .
+                :in $ ?names ?destination-index
+                :where
+                [?names :COSDictionary/Names ?target]
+                [?target :schema/index ?destination-index]
+                [?target :schema/items ?first]
+                [?first :schema/index 0]
+                [?first :schema/items ?page-ref]
+                [?page-ref :COSObject/getObject ?page-dict]
+                [?page :PDPage/getCOSObject ?page-dict]]
+               $ ?names ?destination-index) ?page]
 
-         ;; The next ET operator closes this table's text object.
-         [?page :PDFStreamParser/parse ?left]
-         [?left :COSString/getString ?left-label]
-         [?left :schema/index ?left-index]
-         [?page :PDFStreamParser/parse ?right]
-         [?right :COSString/getString ?right-label]
-         [?right :schema/index ?start]
-         [(< ?left-index ?start)]
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?left-label) ?left-field]
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?right-label) ?right-field]
-         [(keyword ?namespace ?left-field) ?attribute-key]
-         [(keyword ?namespace ?right-field) ?affects-key]
-         [(q [:find (min ?index) .
-              :in $ ?page ?start
-              :where
-              [?page :PDFStreamParser/parse ?end]
-              [?end :Operator/getName "ET"]
-              [?end :schema/index ?index]
-              [(> ?index ?start)]]
-             $ ?page ?start) ?stop]
+           ;; The next ET operator closes this table's text object.
+           [?page :PDFStreamParser/parse ?left]
+           [?left :COSString/getString ?left-label]
+           [?left :schema/index ?left-index]
+           [?page :PDFStreamParser/parse ?right]
+           [?right :COSString/getString ?right-label]
+           [?right :schema/index ?start]
+           [(< ?left-index ?start)]
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?left-label) ?left-field]
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?right-label) ?right-field]
+           [(keyword ?namespace ?left-field) ?attribute-key]
+           [(keyword ?namespace ?right-field) ?affects-key]
+           [(q [:find (min ?index) .
+                :in $ ?page ?start
+                :where
+                [?page :PDFStreamParser/parse ?end]
+                [?end :Operator/getName "ET"]
+                [?end :schema/index ?index]
+                [(> ?index ?start)]]
+               $ ?page ?start) ?stop]
 
-         ;; Tj takes a string. TJ takes an array of strings and spacing adjustments.
-         [(q [:find ?index ?text
-              :in $ ?page ?start ?stop
-              :where
-              [?page :PDFStreamParser/parse ?token]
-              [?token :schema/index ?index]
-              [(< ?start ?index ?stop)]
-              (or-join [?token ?text]
-                [?token :COSString/getString ?text]
-                (and [?token :schema/vector :schema/items]
-                     [(q [:find ?offset ?fragment
-                          :in $ ?token
-                          :where
-                          [?token :schema/items ?part]
-                          [?part :schema/index ?offset]
-                          [?part :COSString/getString ?fragment]]
-                         $ ?token) ?parts]
-                     [(into (sorted-map) ?parts) ?ordered]
-                     [(vals ?ordered) ?fragments]
-                     [(clojure.string/join ?fragments) ?text]))]
-             $ ?page ?start ?stop) ?runs]
-         [(into (sorted-map) ?runs) ?by-index]
-         [(vals ?by-index) ?lines]
-         ;; Each row draws the name followed by two lines of effects.
-         [(partition 3 ?lines) [[?attribute ?line-1 ?line-2]]]
-         [(str ?line-1 ?line-2) ?affects]
-         [(hash-map ?attribute-key ?attribute ?affects-key ?affects) ?entry]]
-       db "Attributes" "Attribute" "Affects...."))
+           ;; Tj takes a string. TJ takes an array of strings and spacing adjustments.
+           [(q [:find ?index ?text
+                :in $ ?page ?start ?stop
+                :where
+                [?page :PDFStreamParser/parse ?token]
+                [?token :schema/index ?index]
+                [(< ?start ?index ?stop)]
+                (or-join [?token ?text]
+                  [?token :COSString/getString ?text]
+                  (and [?token :schema/vector :schema/items]
+                       [(q [:find ?offset ?fragment
+                            :in $ ?token
+                            :where
+                            [?token :schema/items ?part]
+                            [?part :schema/index ?offset]
+                            [?part :COSString/getString ?fragment]]
+                           $ ?token) ?parts]
+                       [(into (sorted-map) ?parts) ?ordered]
+                       [(vals ?ordered) ?fragments]
+                       [(clojure.string/join ?fragments) ?text]))]
+               $ ?page ?start ?stop) ?runs]
+           [(into (sorted-map) ?runs) ?by-index]
+           [(vals ?by-index) ?lines]
+           ;; Each row draws the name followed by two lines of effects.
+           [(partition 3 ?lines) [[?attribute ?line-1 ?line-2]]]
+           [(str ?line-1 ?line-2) ?affects]
+           [(hash-map ?attribute-key ?attribute ?affects-key ?affects) ?entry]]
+         db "Attributes" "Attribute" "Affects....")))
 
 (comment
   (attribute-effects-table db))
@@ -491,93 +508,95 @@
 (defn attribute-modifier-table
   "Expanded integer score/modifier rows, keyed by section title and headers."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [6 6] :query/kind :table}
+   :query/pages [6 6] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :attribute}
   [db]
-  (d/q '[:find [?entry ...]
-         :in $ ?section-title ?left-label ?right-label ?signed?
-         :where
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
-         ;; Follow the outline action to its named destination.
-         [(q [:find ?name .
-              :in $ ?heading
-              :where
-              [?chapter-title :COSString/getString "Character Creation"]
-              [?chapter :COSDictionary/Title ?chapter-title]
-              [?parent :COSObject/getObject ?chapter]
-              [?section :COSDictionary/Parent ?parent]
-              [?section :COSDictionary/Title ?title]
-              [?title :COSString/getString ?heading]
-              [?section :COSDictionary/A ?action-ref]
-              [?action-ref :COSObject/getObject ?action]
-              [?action :COSDictionary/S :GoTo]
-              [?action :COSDictionary/D ?destination]
-              [?destination :COSString/getString ?name]]
-             $ ?section-title) ?name]
+  (table :lookup ["Attribute Score" "Modifier"]
+    (d/q '[:find [?entry ...]
+           :in $ ?section-title ?left-label ?right-label ?signed?
+           :where
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
+           ;; Follow the outline action to its named destination.
+           [(q [:find ?name .
+                :in $ ?heading
+                :where
+                [?chapter-title :COSString/getString "Character Creation"]
+                [?chapter :COSDictionary/Title ?chapter-title]
+                [?parent :COSObject/getObject ?chapter]
+                [?section :COSDictionary/Parent ?parent]
+                [?section :COSDictionary/Title ?title]
+                [?title :COSString/getString ?heading]
+                [?section :COSDictionary/A ?action-ref]
+                [?action-ref :COSObject/getObject ?action]
+                [?action :COSDictionary/S :GoTo]
+                [?action :COSDictionary/D ?destination]
+                [?destination :COSString/getString ?name]]
+               $ ?section-title) ?name]
 
-         ;; The Names array alternates names and destinations.
-         [(q [:find [?names ?name-index]
-              :in $ ?name
-              :where
-              [?name-cell :COSString/getString ?name]
-              [?names :COSDictionary/Names ?name-cell]
-              [?name-cell :schema/index ?name-index]]
-             $ ?name) [?names ?name-index]]
-         [(inc ?name-index) ?destination-index]
-         [(q [:find ?page .
-              :in $ ?names ?destination-index
-              :where
-              [?names :COSDictionary/Names ?target]
-              [?target :schema/index ?destination-index]
-              [?target :schema/items ?first]
-              [?first :schema/index 0]
-              [?first :schema/items ?page-ref]
-              [?page-ref :COSObject/getObject ?page-dict]
-              [?page :PDPage/getCOSObject ?page-dict]]
-             $ ?names ?destination-index) ?page]
+           ;; The Names array alternates names and destinations.
+           [(q [:find [?names ?name-index]
+                :in $ ?name
+                :where
+                [?name-cell :COSString/getString ?name]
+                [?names :COSDictionary/Names ?name-cell]
+                [?name-cell :schema/index ?name-index]]
+               $ ?name) [?names ?name-index]]
+           [(inc ?name-index) ?destination-index]
+           [(q [:find ?page .
+                :in $ ?names ?destination-index
+                :where
+                [?names :COSDictionary/Names ?target]
+                [?target :schema/index ?destination-index]
+                [?target :schema/items ?first]
+                [?first :schema/index 0]
+                [?first :schema/items ?page-ref]
+                [?page-ref :COSObject/getObject ?page-dict]
+                [?page :PDPage/getCOSObject ?page-dict]]
+               $ ?names ?destination-index) ?page]
 
-         ;; The next ET operator closes this table's text object.
-         [?page :PDFStreamParser/parse ?left]
-         [?left :COSString/getString ?left-label]
-         [?left :schema/index ?left-index]
-         [?page :PDFStreamParser/parse ?right]
-         [?right :COSString/getString ?right-label]
-         [?right :schema/index ?start]
-         [(< ?left-index ?start)]
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?left-label) ?left-field]
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?right-label) ?right-field]
-         [(keyword ?namespace ?left-field) ?score-key]
-         [(keyword ?namespace ?right-field) ?modifier-key]
-         [(q [:find (min ?index) .
-              :in $ ?page ?start
-              :where
-              [?page :PDFStreamParser/parse ?end]
-              [?end :Operator/getName "ET"]
-              [?end :schema/index ?index]
-              [(> ?index ?start)]]
-             $ ?page ?start) ?stop]
+           ;; The next ET operator closes this table's text object.
+           [?page :PDFStreamParser/parse ?left]
+           [?left :COSString/getString ?left-label]
+           [?left :schema/index ?left-index]
+           [?page :PDFStreamParser/parse ?right]
+           [?right :COSString/getString ?right-label]
+           [?right :schema/index ?start]
+           [(< ?left-index ?start)]
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?left-label) ?left-field]
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?right-label) ?right-field]
+           [(keyword ?namespace ?left-field) ?score-key]
+           [(keyword ?namespace ?right-field) ?modifier-key]
+           [(q [:find (min ?index) .
+                :in $ ?page ?start
+                :where
+                [?page :PDFStreamParser/parse ?end]
+                [?end :Operator/getName "ET"]
+                [?end :schema/index ?index]
+                [(> ?index ?start)]]
+               $ ?page ?start) ?stop]
 
-         ;; Only the modifier is signed. A score may span several runs.
-         [(q [:find ?index ?text
-              :in $ ?page ?start ?stop
-              :where
-              [?page :PDFStreamParser/parse ?token]
-              [?token :schema/index ?index]
-              [(< ?start ?index ?stop)]
-              [?token :COSString/getString ?text]]
-             $ ?page ?start ?stop) ?runs]
-         [(into (sorted-map) ?runs) ?by-index]
-         [(vals ?by-index) ?strings]
-         [(partition-by ?signed? ?strings) ?cells]
-         [(partition 2 ?cells) [[?score-parts ?modifier-parts]]]
-         [(first ?modifier-parts) ?modifier-text]
-         [(parse-long ?modifier-text) ?modifier]
-         ;; This font's em dash reads as Š in the raw COS strings.
-         [(clojure.string/join ?score-parts) ?raw-score]
-         [(clojure.string/replace ?raw-score "Š" "—") ?score-text]
-         [(com.shc.stars-without-numbers.chapters/attribute-score-range ?score-text)
-          [?score ...]]
-         [(hash-map ?score-key ?score ?modifier-key ?modifier) ?entry]]
-       db "Attributes" "Attribute Score" "Modifier" #(boolean (re-matches #"[+-]\d+" %))))
+           ;; Only the modifier is signed. A score may span several runs.
+           [(q [:find ?index ?text
+                :in $ ?page ?start ?stop
+                :where
+                [?page :PDFStreamParser/parse ?token]
+                [?token :schema/index ?index]
+                [(< ?start ?index ?stop)]
+                [?token :COSString/getString ?text]]
+               $ ?page ?start ?stop) ?runs]
+           [(into (sorted-map) ?runs) ?by-index]
+           [(vals ?by-index) ?strings]
+           [(partition-by ?signed? ?strings) ?cells]
+           [(partition 2 ?cells) [[?score-parts ?modifier-parts]]]
+           [(first ?modifier-parts) ?modifier-text]
+           [(parse-long ?modifier-text) ?modifier]
+           ;; This font's em dash reads as Š in the raw COS strings.
+           [(clojure.string/join ?score-parts) ?raw-score]
+           [(clojure.string/replace ?raw-score "Š" "—") ?score-text]
+           [(com.shc.stars-without-numbers.chapters/attribute-score-range ?score-text)
+            [?score ...]]
+           [(hash-map ?score-key ?score ?modifier-key ?modifier) ?entry]]
+         db "Attributes" "Attribute Score" "Modifier" #(boolean (re-matches #"[+-]\d+" %)))))
 
 (comment
   (attribute-modifier-table db))
@@ -585,96 +604,98 @@
 (defn skill-level-table
   "Skill levels as integers with their descriptions from printed page 7."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [7 7] :query/kind :table}
+   :query/pages [7 7] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :skill}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?section-title ?header ?level-pattern
-         :where
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
-         ;; Follow the outline action to its named destination.
-         [(q [:find ?name .
-              :in $ ?heading
-              :where
-              [?chapter-title :COSString/getString "Character Creation"]
-              [?chapter :COSDictionary/Title ?chapter-title]
-              [?parent :COSObject/getObject ?chapter]
-              [?section :COSDictionary/Parent ?parent]
-              [?section :COSDictionary/Title ?title]
-              [?title :COSString/getString ?heading]
-              [?section :COSDictionary/A ?action-ref]
-              [?action-ref :COSObject/getObject ?action]
-              [?action :COSDictionary/S :GoTo]
-              [?action :COSDictionary/D ?destination]
-              [?destination :COSString/getString ?name]]
-             $ ?section-title) ?name]
+  (table :lookup ["Skill Level"]
+    (d/q '[:find (distinct ?entry) .
+           :in $ ?section-title ?header ?level-pattern
+           :where
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?section-title) ?namespace]
+           ;; Follow the outline action to its named destination.
+           [(q [:find ?name .
+                :in $ ?heading
+                :where
+                [?chapter-title :COSString/getString "Character Creation"]
+                [?chapter :COSDictionary/Title ?chapter-title]
+                [?parent :COSObject/getObject ?chapter]
+                [?section :COSDictionary/Parent ?parent]
+                [?section :COSDictionary/Title ?title]
+                [?title :COSString/getString ?heading]
+                [?section :COSDictionary/A ?action-ref]
+                [?action-ref :COSObject/getObject ?action]
+                [?action :COSDictionary/S :GoTo]
+                [?action :COSDictionary/D ?destination]
+                [?destination :COSString/getString ?name]]
+               $ ?section-title) ?name]
 
-         ;; The Names array alternates names and destinations.
-         [(q [:find [?names ?name-index]
-              :in $ ?name
-              :where
-              [?name-cell :COSString/getString ?name]
-              [?names :COSDictionary/Names ?name-cell]
-              [?name-cell :schema/index ?name-index]]
-             $ ?name) [?names ?name-index]]
-         [(inc ?name-index) ?destination-index]
-         [(q [:find ?page .
-              :in $ ?names ?destination-index
-              :where
-              [?names :COSDictionary/Names ?target]
-              [?target :schema/index ?destination-index]
-              [?target :schema/items ?first]
-              [?first :schema/index 0]
-              [?first :schema/items ?page-ref]
-              [?page-ref :COSObject/getObject ?page-dict]
-              [?page :PDPage/getCOSObject ?page-dict]]
-             $ ?names ?destination-index) ?page]
+           ;; The Names array alternates names and destinations.
+           [(q [:find [?names ?name-index]
+                :in $ ?name
+                :where
+                [?name-cell :COSString/getString ?name]
+                [?names :COSDictionary/Names ?name-cell]
+                [?name-cell :schema/index ?name-index]]
+               $ ?name) [?names ?name-index]]
+           [(inc ?name-index) ?destination-index]
+           [(q [:find ?page .
+                :in $ ?names ?destination-index
+                :where
+                [?names :COSDictionary/Names ?target]
+                [?target :schema/index ?destination-index]
+                [?target :schema/items ?first]
+                [?first :schema/index 0]
+                [?first :schema/items ?page-ref]
+                [?page-ref :COSObject/getObject ?page-dict]
+                [?page :PDPage/getCOSObject ?page-dict]]
+               $ ?names ?destination-index) ?page]
 
-         [?page :PDFStreamParser/parse ?header-token]
-         [?header-token :COSString/getString ?header]
-         [?header-token :schema/index ?start]
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?header) ?field]
-         [(keyword ?namespace ?field) ?level-key]
-         [(keyword ?namespace "description") ?description-key]
-         [(q [:find (min ?index) .
-              :in $ ?page ?start
-              :where
-              [?page :PDFStreamParser/parse ?end]
-              [?end :Operator/getName "ET"]
-              [?end :schema/index ?index]
-              [(> ?index ?start)]]
-             $ ?page ?start) ?stop]
+           [?page :PDFStreamParser/parse ?header-token]
+           [?header-token :COSString/getString ?header]
+           [?header-token :schema/index ?start]
+           [(com.shc.stars-without-numbers.chapters/normalize-label ?header) ?field]
+           [(keyword ?namespace ?field) ?level-key]
+           [(keyword ?namespace "description") ?description-key]
+           [(q [:find (min ?index) .
+                :in $ ?page ?start
+                :where
+                [?page :PDFStreamParser/parse ?end]
+                [?end :Operator/getName "ET"]
+                [?end :schema/index ?index]
+                [(> ?index ?start)]]
+               $ ?page ?start) ?stop]
 
-         ;; Tj takes a string. TJ takes an array of strings and spacing adjustments.
-         [(q [:find ?index ?text
-              :in $ ?page ?start ?stop
-              :where
-              [?page :PDFStreamParser/parse ?token]
-              [?token :schema/index ?index]
-              [(< ?start ?index ?stop)]
-              (or-join [?token ?text]
-                [?token :COSString/getString ?text]
-                (and [?token :schema/vector :schema/items]
-                     [(q [:find ?offset ?fragment
-                          :in $ ?token
-                          :where
-                          [?token :schema/items ?part]
-                          [?part :schema/index ?offset]
-                          [?part :COSString/getString ?fragment]]
-                         $ ?token) ?parts]
-                     [(into (sorted-map) ?parts) ?ordered]
-                     [(vals ?ordered) ?fragments]
-                     [(clojure.string/join ?fragments) ?text]))]
-             $ ?page ?start ?stop) ?runs]
-         [(into (sorted-map) ?runs) ?by-index]
-         [(vals ?by-index) ?lines]
-         ;; Each printed level is followed by two description lines.
-         [(partition 3 ?lines) [[?label ?first-line ?second-line]]]
-         [(re-matches ?level-pattern ?label) [_ ?digits]]
-         [(parse-long ?digits) ?level]
-         [(str ?first-line ?second-line) ?raw]
-         [(clojure.string/trim ?raw) ?description]
-         [(hash-map ?level-key ?level ?description-key ?description) ?entry]]
-       db "Skills" "Skill Level" #"Level-(\d+)"))
+           ;; Tj takes a string. TJ takes an array of strings and spacing adjustments.
+           [(q [:find ?index ?text
+                :in $ ?page ?start ?stop
+                :where
+                [?page :PDFStreamParser/parse ?token]
+                [?token :schema/index ?index]
+                [(< ?start ?index ?stop)]
+                (or-join [?token ?text]
+                  [?token :COSString/getString ?text]
+                  (and [?token :schema/vector :schema/items]
+                       [(q [:find ?offset ?fragment
+                            :in $ ?token
+                            :where
+                            [?token :schema/items ?part]
+                            [?part :schema/index ?offset]
+                            [?part :COSString/getString ?fragment]]
+                           $ ?token) ?parts]
+                       [(into (sorted-map) ?parts) ?ordered]
+                       [(vals ?ordered) ?fragments]
+                       [(clojure.string/join ?fragments) ?text]))]
+               $ ?page ?start ?stop) ?runs]
+           [(into (sorted-map) ?runs) ?by-index]
+           [(vals ?by-index) ?lines]
+           ;; Each printed level is followed by two description lines.
+           [(partition 3 ?lines) [[?label ?first-line ?second-line]]]
+           [(re-matches ?level-pattern ?label) [_ ?digits]]
+           [(parse-long ?digits) ?level]
+           [(str ?first-line ?second-line) ?raw]
+           [(clojure.string/trim ?raw) ?description]
+           [(hash-map ?level-key ?level ?description-key ?description) ?entry]]
+         db "Skills" "Skill Level" #"Level-(\d+)")))
 
 (comment
   (skill-level-table db))
@@ -757,7 +778,8 @@
 (defn skills
   "Standard skills listed before the Psychic Skills heading on printed page 8."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [8 8] :query/kind :entities}
+   :query/pages [8 8] :query/kind :entities
+   :resource/kind :collection :resource/entity :skill}
   [db]
   (apply hash-map (d/q skill-list-query db < #(str/ends-with? % ":"))))
 
@@ -767,7 +789,8 @@
 (defn psychic-skills
   "Psychic skills listed after the Psychic Skills heading on printed page 8."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [8 8] :query/kind :entities}
+   :query/pages [8 8] :query/kind :entities
+   :resource/kind :collection :resource/entity :skill}
   [db]
   (apply hash-map (d/q skill-list-query db > #(str/ends-with? % ":"))))
 
@@ -775,103 +798,105 @@
   (psychic-skills db))
 
 (defn background-table
-  "The d20 background table on printed page 9, with integer rolls."
+  "The background table on printed page 9, with :table/die and a set of :table/rows."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [9 9] :query/kind :table}
+   :query/pages [9 9] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :background}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?section-title ?die ?header ?separator
-         :where
-         [(com.shc.stars-without-numbers.chapters/normalize-label ?header) ?namespace]
-         ;; Follow the outline action to its named destination.
-         [(q [:find ?name .
-              :in $ ?heading
-              :where
-              [?chapter-title :COSString/getString "Character Creation"]
-              [?chapter :COSDictionary/Title ?chapter-title]
-              [?parent :COSObject/getObject ?chapter]
-              [?section :COSDictionary/Parent ?parent]
-              [?section :COSDictionary/Title ?title]
-              [?title :COSString/getString ?heading]
-              [?section :COSDictionary/A ?action-ref]
-              [?action-ref :COSObject/getObject ?action]
-              [?action :COSDictionary/S :GoTo]
-              [?action :COSDictionary/D ?destination]
-              [?destination :COSString/getString ?name]]
-             $ ?section-title) ?name]
+  (dice-table "Background"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?section-title ?die ?header ?separator
+                 :where
+                 [(com.shc.stars-without-numbers.chapters/normalize-label ?header) ?namespace]
+                 ;; Follow the outline action to its named destination.
+                 [(q [:find ?name .
+                      :in $ ?heading
+                      :where
+                      [?chapter-title :COSString/getString "Character Creation"]
+                      [?chapter :COSDictionary/Title ?chapter-title]
+                      [?parent :COSObject/getObject ?chapter]
+                      [?section :COSDictionary/Parent ?parent]
+                      [?section :COSDictionary/Title ?title]
+                      [?title :COSString/getString ?heading]
+                      [?section :COSDictionary/A ?action-ref]
+                      [?action-ref :COSObject/getObject ?action]
+                      [?action :COSDictionary/S :GoTo]
+                      [?action :COSDictionary/D ?destination]
+                      [?destination :COSString/getString ?name]]
+                     $ ?section-title) ?name]
 
-         ;; The Names array alternates names and destinations.
-         [(q [:find [?names ?name-index]
-              :in $ ?name
-              :where
-              [?name-cell :COSString/getString ?name]
-              [?names :COSDictionary/Names ?name-cell]
-              [?name-cell :schema/index ?name-index]]
-             $ ?name) [?names ?name-index]]
-         [(inc ?name-index) ?destination-index]
-         [(q [:find ?page .
-              :in $ ?names ?destination-index
-              :where
-              [?names :COSDictionary/Names ?target]
-              [?target :schema/index ?destination-index]
-              [?target :schema/items ?first]
-              [?first :schema/index 0]
-              [?first :schema/items ?page-ref]
-              [?page-ref :COSObject/getObject ?page-dict]
-              [?page :PDPage/getCOSObject ?page-dict]]
-             $ ?names ?destination-index) ?page]
+                 ;; The Names array alternates names and destinations.
+                 [(q [:find [?names ?name-index]
+                      :in $ ?name
+                      :where
+                      [?name-cell :COSString/getString ?name]
+                      [?names :COSDictionary/Names ?name-cell]
+                      [?name-cell :schema/index ?name-index]]
+                     $ ?name) [?names ?name-index]]
+                 [(inc ?name-index) ?destination-index]
+                 [(q [:find ?page .
+                      :in $ ?names ?destination-index
+                      :where
+                      [?names :COSDictionary/Names ?target]
+                      [?target :schema/index ?destination-index]
+                      [?target :schema/items ?first]
+                      [?first :schema/index 0]
+                      [?first :schema/items ?page-ref]
+                      [?page-ref :COSObject/getObject ?page-dict]
+                      [?page :PDPage/getCOSObject ?page-dict]]
+                     $ ?names ?destination-index) ?page]
 
-         ;; The next ET operator closes this table's text object.
-         [?page :PDFStreamParser/parse ?die-token]
-         [?die-token :COSString/getString ?die]
-         [?die-token :schema/index ?die-index]
-         [?page :PDFStreamParser/parse ?header-token]
-         [?header-token :COSString/getString ?header]
-         [?header-token :schema/index ?start]
-         [(< ?die-index ?start)]
-         [(keyword ?namespace "name") ?name-key]
-         [(keyword ?namespace "description") ?description-key]
-         [(q [:find (min ?index) .
-              :in $ ?page ?start
-              :where
-              [?page :PDFStreamParser/parse ?end]
-              [?end :Operator/getName "ET"]
-              [?end :schema/index ?index]
-              [(> ?index ?start)]]
-             $ ?page ?start) ?stop]
+                 ;; The next ET operator closes this table's text object.
+                 [?page :PDFStreamParser/parse ?die-token]
+                 [?die-token :COSString/getString ?die]
+                 [?die-token :schema/index ?die-index]
+                 [?page :PDFStreamParser/parse ?header-token]
+                 [?header-token :COSString/getString ?header]
+                 [?header-token :schema/index ?start]
+                 [(< ?die-index ?start)]
+                 [(keyword ?namespace "name") ?name-key]
+                 [(keyword ?namespace "description") ?description-key]
+                 [(q [:find (min ?index) .
+                      :in $ ?page ?start
+                      :where
+                      [?page :PDFStreamParser/parse ?end]
+                      [?end :Operator/getName "ET"]
+                      [?end :schema/index ?index]
+                      [(> ?index ?start)]]
+                     $ ?page ?start) ?stop]
 
-         ;; Tj takes a string. TJ takes an array of strings and spacing adjustments.
-         [(q [:find ?index ?text
-              :in $ ?page ?start ?stop
-              :where
-              [?page :PDFStreamParser/parse ?token]
-              [?token :schema/index ?index]
-              [(< ?start ?index ?stop)]
-              (or-join [?token ?text]
-                [?token :COSString/getString ?text]
-                (and [?token :schema/vector :schema/items]
-                     [(q [:find ?offset ?fragment
-                          :in $ ?token
-                          :where
-                          [?token :schema/items ?part]
-                          [?part :schema/index ?offset]
-                          [?part :COSString/getString ?fragment]]
-                         $ ?token) ?parts]
-                     [(into (sorted-map) ?parts) ?ordered]
-                     [(vals ?ordered) ?fragments]
-                     [(clojure.string/join ?fragments) ?text]))]
-             $ ?page ?start ?stop) ?runs]
-         [(into (sorted-map) ?runs) ?by-index]
-         [(vals ?by-index) ?cells]
-         ;; The name and its blurb are separate runs in the same column.
-         ;; The book uses a period after Criminal and commas elsewhere.
-         [(partition 3 ?cells) [[?number ?background ?blurb]]]
-         [(parse-long ?number) ?roll]
-         [(clojure.string/replace-first ?blurb ?separator "") ?description]
-         [(hash-map :table/die ?die :table/roll ?roll
-                    ?name-key ?background
-                    ?description-key ?description) ?entry]]
-       db "Choosing a Background" "d20" "Background" #"^[.,]\s+"))
+                 ;; Tj takes a string. TJ takes an array of strings and spacing adjustments.
+                 [(q [:find ?index ?text
+                      :in $ ?page ?start ?stop
+                      :where
+                      [?page :PDFStreamParser/parse ?token]
+                      [?token :schema/index ?index]
+                      [(< ?start ?index ?stop)]
+                      (or-join [?token ?text]
+                        [?token :COSString/getString ?text]
+                        (and [?token :schema/vector :schema/items]
+                             [(q [:find ?offset ?fragment
+                                  :in $ ?token
+                                  :where
+                                  [?token :schema/items ?part]
+                                  [?part :schema/index ?offset]
+                                  [?part :COSString/getString ?fragment]]
+                                 $ ?token) ?parts]
+                             [(into (sorted-map) ?parts) ?ordered]
+                             [(vals ?ordered) ?fragments]
+                             [(clojure.string/join ?fragments) ?text]))]
+                     $ ?page ?start ?stop) ?runs]
+                 [(into (sorted-map) ?runs) ?by-index]
+                 [(vals ?by-index) ?cells]
+                 ;; The name and its blurb are separate runs in the same column.
+                 ;; The book uses a period after Criminal and commas elsewhere.
+                 [(partition 3 ?cells) [[?number ?background ?blurb]]]
+                 [(parse-long ?number) ?roll]
+                 [(clojure.string/replace-first ?blurb ?separator "") ?description]
+                 [(hash-map :table/die ?die :table/roll ?roll
+                            ?name-key ?background
+                            ?description-key ?description) ?entry]]
+               db "Choosing a Background" "d20" "Background" #"^[.,]\s+")))
 
 (comment
   (background-table db))
@@ -880,7 +905,8 @@
   "Page 9 Growth rules. The split bonus may go to two distinct eligible
    attributes or entirely to one, subject to the maximum."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [9 9] :query/kind :entities}
+   :query/pages [9 9] :query/kind :entities
+   :resource/kind :rule :resource/entity :attribute}
   [db]
   (d/q '[:find ?rules .
          :in $ ?group-pattern ?separator ?any-pattern ?cap-pattern ?split-pattern
@@ -960,7 +986,8 @@
 (defn background-details
   "Backgrounds on printed pages 10–15. Join to background-table by :background/name."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [10 15] :query/kind :entities}
+   :query/pages [10 15] :query/kind :entities
+   :resource/kind :collection :resource/entity :background :query/embedded-tables :dice}
   [db]
   (d/q '[:find (distinct ?background) .
          :in $ ?roll-pattern ?skill-pattern
@@ -1023,7 +1050,7 @@
               [(re-matches ?digits ?value)]
               [(parse-long ?value) ?roll]]
              ?indices ?cells ?roll-pattern) ?faces]
-         [(q [:find ?roll ?entry
+         [(q [:find (distinct ?entry) .
               :in [[?roll ?first ?last]] ?cells ?die
               :where
               [(< ?first ?last)]
@@ -1031,17 +1058,15 @@
               [(nth ?cells ?i) ?raw]
               [(clojure.string/trim ?raw) ?result]
               [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]]
-             ?faces ?cells ?growth-die) ?growth-pairs]
-         [(q [:find ?roll ?entry
+             ?faces ?cells ?growth-die) ?growth]
+         [(q [:find (distinct ?entry) .
               :in [[?roll _ ?last]] ?cells ?die
               :where
               [(inc ?last) ?i]
               [(nth ?cells ?i) ?raw]
               [(clojure.string/trim ?raw) ?result]
               [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]]
-             ?faces ?cells ?learning-die) ?learning-pairs]
-         [(into (sorted-map) ?growth-pairs) ?growth]
-         [(into (sorted-map) ?learning-pairs) ?learning]
+             ?faces ?cells ?learning-die) ?learning]
 
          ;; The title follows the final Learning result. Quick Skills
          ;; remain ordered and preserve choices such as Shoot or Trade-0.
@@ -1063,8 +1088,12 @@
          [(subvec ?cells ?body-index) ?lines]
          [(clojure.string/join ?lines) ?raw-description]
          [(clojure.string/escape ?raw-description {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}) ?description]
-         [(hash-map :table/die ?growth-die :table/rolls ?growth) ?growth-table]
-         [(hash-map :table/die ?learning-die :table/rolls ?learning) ?learning-table]
+         [(vector ?growth-die ?growth-label) ?growth-columns]
+         [(hash-map :resource/kind :table :table/kind :dice :table/name ?growth-label
+                    :table/columns ?growth-columns :table/die ?growth-die :table/rows ?growth) ?growth-table]
+         [(vector ?learning-die ?learning-label) ?learning-columns]
+         [(hash-map :resource/kind :table :table/kind :dice :table/name ?learning-label
+                    :table/columns ?learning-columns :table/die ?learning-die :table/rows ?learning) ?learning-table]
          [(hash-map :background/name ?name
                     :background/description ?description
                     :background/free-skill ?free
@@ -1099,7 +1128,8 @@
 (defn classes
   "Class descriptions, abilities (including partial classes) and advancement."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [17 18] :query/kind :entities}
+   :query/pages [17 18] :query/kind :entities
+   :resource/kind :collection :resource/entity :class}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?section ?class-pattern ?ability-pattern ?clean
@@ -1141,7 +1171,8 @@
 (defn foci
   "Focus descriptions and integer levels. Unique Gift has no level entries."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [20 23] :query/kind :entities}
+   :query/pages [20 23] :query/kind :entities
+   :resource/kind :collection :resource/entity :focus}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?section ?heading ?level-start ?levels-query ?levels-pattern ?clean
@@ -1164,7 +1195,8 @@
 (defn equipment-packages
   "Each starting package occupies its own PDF text object."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [25 25] :query/kind :entities}
+   :query/pages [25 25] :query/kind :entities
+   :resource/kind :collection :resource/entity :equipment-package}
   [db]
   (d/q '[:find (distinct ?package) .
          :in $ ?runs ?boundary? ?name-pattern
@@ -1187,34 +1219,37 @@
 (defn class-and-style-table
   "Quick creation d8, including the six scores and signed modifiers."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [26 26] :query/kind :table}
+   :query/pages [26 26] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :class}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row ?stat ?space ?normalize
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?labels ?rows]]
-         [(clojure.string/split ?labels ?space) ?headers]
-         [(re-seq ?row ?rows) [[_ ?face ?class ?style ?scores ?hp ?bonus]]]
-         [(parse-long ?face) ?roll]
-         [(parse-long ?bonus) ?attack]
-         [(re-seq ?stat ?scores) ?stats]
-         [(zipmap ?headers ?stats) ?columns]
-         [(q [:find ?key ?value
-              :in [[?label [_ ?number ?modifier]]] ?slug
-              :where
-              [(?slug ?label) ?field]
-              [(keyword "attributes" ?field) ?key]
-              [(parse-long ?number) ?score]
-              [(parse-long ?modifier) ?mod]
-              [(hash-map :attributes/attribute-score ?score :attributes/modifier ?mod) ?value]]
-             ?columns ?normalize) ?pairs]
-         [(into {} ?pairs) ?attributes]
-         [(hash-map :table/die ?die :table/roll ?roll :class/name ?class :class/style ?style
-                    :class/attributes ?attributes :class/hp ?hp :class/attack-bonus ?attack) ?entry]]
-       db #"(?m)^(d\d+) Class and Style (.+) HP Atk. Bon.\n((?:\d .+\n)+)"
-       #"(?m)^(\d) (\w+) \((\w+)\) (.+) (\S+) ([+-]\d+)$"
-       #"(\d+) \(([+-]\d+)\)" #" " normalize-label))
+  (dice-table "Class and Style"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row ?stat ?space ?normalize
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?labels ?rows]]
+                 [(clojure.string/split ?labels ?space) ?headers]
+                 [(re-seq ?row ?rows) [[_ ?face ?class ?style ?scores ?hp ?bonus]]]
+                 [(parse-long ?face) ?roll]
+                 [(parse-long ?bonus) ?attack]
+                 [(re-seq ?stat ?scores) ?stats]
+                 [(zipmap ?headers ?stats) ?columns]
+                 [(q [:find ?key ?value
+                      :in [[?label [_ ?number ?modifier]]] ?slug
+                      :where
+                      [(?slug ?label) ?field]
+                      [(keyword "attributes" ?field) ?key]
+                      [(parse-long ?number) ?score]
+                      [(parse-long ?modifier) ?mod]
+                      [(hash-map :attributes/attribute-score ?score :attributes/modifier ?mod) ?value]]
+                     ?columns ?normalize) ?pairs]
+                 [(into {} ?pairs) ?attributes]
+                 [(hash-map :table/die ?die :table/roll ?roll :class/name ?class :class/style ?style
+                            :class/attributes ?attributes :class/hp ?hp :class/attack-bonus ?attack) ?entry]]
+               db #"(?m)^(d\d+) Class and Style (.+) HP Atk. Bon.\n((?:\d .+\n)+)"
+               #"(?m)^(\d) (\w+) \((\w+)\) (.+) (\S+) ([+-]\d+)$"
+               #"(\d+) \(([+-]\d+)\)" #" " normalize-label)
+              "Str" "Dex" "Con" "Int" "Wis" "Cha" "HP" "Atk. Bon."))
 
 (comment
   (class-and-style-table db))
@@ -1222,19 +1257,21 @@
 (defn background-skills-table
   "Quick creation d20. Keep choices such as Shoot or Trade-0 intact."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [26 26] :query/kind :table}
+   :query/pages [26 26] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :background}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row ?separator
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?rows]]
-         [(re-seq ?row ?rows) [[_ ?face ?name ?raw]]]
-         [(parse-long ?face) ?roll]
-         [(clojure.string/split ?raw ?separator) ?skills]
-         [(hash-map :table/die ?die :table/roll ?roll
-                    :background/name ?name :background/quick-skills ?skills) ?entry]]
-       db #"(?m)^(d\d+) Background Skills\n((?:\d.+\n)+)" #"(?m)^(\d+) (\w+) (.+)$" #"[,.] "))
+  (dice-table "Background Skills"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row ?separator
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?rows]]
+                 [(re-seq ?row ?rows) [[_ ?face ?name ?raw]]]
+                 [(parse-long ?face) ?roll]
+                 [(clojure.string/split ?raw ?separator) ?skills]
+                 [(hash-map :table/die ?die :table/roll ?roll
+                            :background/name ?name :background/quick-skills ?skills) ?entry]]
+               db #"(?m)^(d\d+) Background Skills\n((?:\d.+\n)+)" #"(?m)^(\d+) (\w+) (.+)$" #"[,.] ")))
 
 (comment
   (background-skills-table db))
@@ -1242,19 +1279,21 @@
 (defn psychic-skill-table
   "Quick creation d6."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [26 26] :query/kind :table}
+   :query/pages [26 26] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :skill}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?rows]]
-         [(re-seq ?row ?rows) [[_ ?face ?name ?digits ?description]]]
-         [(parse-long ?face) ?roll]
-         [(parse-long ?digits) ?level]
-         [(hash-map :table/die ?die :table/roll ?roll :skill/name ?name
-                    :skill/level ?level :skill/description ?description) ?entry]]
-       db #"(?m)^(d\d+) Psychic Skill\n((?:\d.+\n)+)" #"(?m)^(\d) (\w+)-(\d+), (.+)$"))
+  (dice-table "Psychic Skill"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?rows]]
+                 [(re-seq ?row ?rows) [[_ ?face ?name ?digits ?description]]]
+                 [(parse-long ?face) ?roll]
+                 [(parse-long ?digits) ?level]
+                 [(hash-map :table/die ?die :table/roll ?roll :skill/name ?name
+                            :skill/level ?level :skill/description ?description) ?entry]]
+               db #"(?m)^(d\d+) Psychic Skill\n((?:\d.+\n)+)" #"(?m)^(\d) (\w+)-(\d+), (.+)$")))
 
 (comment
   (psychic-skill-table db))
@@ -1262,34 +1301,39 @@
 (defn quick-focus-table
   "The d6 for each style. Psychics receive one focus per roll, others two."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [27 27] :query/kind :table}
+   :query/pages [27 27] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :focus}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?runs ?start? ?end? ?style?
-         :where
-         [(q ?runs $ 27) ?pairs]
-         [(into (sorted-map) ?pairs) ?ordered]
-         [(vals ?ordered) ?strings]
-         [(drop-while ?start? ?strings) ?table]
-         [(rest ?table) ?cells]
-         [(take 6 ?cells) ?faces]
-         [(last ?faces) ?sides]
-         [(str "d" ?sides) ?die]
-         [(drop 6 ?cells) ?data]
-         [(take-while ?end? ?data) ?rows]
-         [(partition-by ?style? ?rows) ?groups]
-         [(partition 2 ?groups) [[[?label] ?choices]]]
-         [(?style? ?label) [_ ?class ?style]]
-         [(count ?choices) ?size]
-         [(quot ?size 6) ?width]
-         [(partition ?width ?choices) ?outcomes]
-         [(zipmap ?faces ?outcomes) [[?face ?picks]]]
-         [(parse-long ?face) ?roll]
-         [(vec ?picks) ?foci]
-         [(hash-map :table/die ?die :table/roll ?roll :class/name ?class
-                    :class/style ?style :class/foci ?foci) ?entry]]
-       db page-runs #(not= % "Class") #(and (string? %) (not (str/starts-with? % "Now roll")))
-       #(re-matches #"(\w+) \((\w+)\)" %)))
+  (into #{}
+        (map (fn [[die class style rows]]
+               (assoc (dice-table "Class" [die rows]) :class/name class :class/style style
+                      :table/columns ["Class" "1" "2" "3" "4" "5" "6"])))
+        (d/q '[:find ?die ?class ?style (distinct ?entry)
+               :in $ ?runs ?start? ?end? ?style?
+               :where
+               [(q ?runs $ 27) ?pairs]
+               [(into (sorted-map) ?pairs) ?ordered]
+               [(vals ?ordered) ?strings]
+               [(drop-while ?start? ?strings) ?table]
+               [(rest ?table) ?cells]
+               [(take 6 ?cells) ?faces]
+               [(last ?faces) ?sides]
+               [(str "d" ?sides) ?die]
+               [(drop 6 ?cells) ?data]
+               [(take-while ?end? ?data) ?rows]
+               [(partition-by ?style? ?rows) ?groups]
+               [(partition 2 ?groups) [[[?label] ?choices]]]
+               [(?style? ?label) [_ ?class ?style]]
+               [(count ?choices) ?size]
+               [(quot ?size 6) ?width]
+               [(partition ?width ?choices) ?outcomes]
+               [(zipmap ?faces ?outcomes) [[?face ?picks]]]
+               [(parse-long ?face) ?roll]
+               [(vec ?picks) ?foci]
+               [(hash-map :table/die ?die :table/roll ?roll :class/name ?class
+                          :class/style ?style :class/foci ?foci) ?entry]]
+             db page-runs #(not= % "Class") #(and (string? %) (not (str/starts-with? % "Now roll")))
+             #(re-matches #"(\w+) \((\w+)\)" %))))
 
 (comment
   (quick-focus-table db))
@@ -1297,22 +1341,24 @@
 (defn bonus-skill-table
   "The last d20 outcome is an upgrade instead of a named skill."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [27 27] :query/kind :table}
+   :query/pages [27 27] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row ?skill
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?rows]]
-         [(re-seq ?row ?rows) [[_ ?face ?result]]]
-         [(parse-long ?face) ?roll]
-         (or-join [?die ?roll ?result ?entry]
-           (and [(re-matches ?skill ?result) [_ ?name ?description]]
-                [(hash-map :table/die ?die :table/roll ?roll :skill/name ?name
-                           :skill/description ?description) ?entry])
-           (and [(not (clojure.string/includes? ?result ":"))]
-                [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]))]
-       db #"(?m)^(d\d+) Bonus Skill\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$" #"(\w+): (.+)"))
+  (dice-table "Bonus Skill"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row ?skill
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?rows]]
+                 [(re-seq ?row ?rows) [[_ ?face ?result]]]
+                 [(parse-long ?face) ?roll]
+                 (or-join [?die ?roll ?result ?entry]
+                   (and [(re-matches ?skill ?result) [_ ?name ?description]]
+                        [(hash-map :table/die ?die :table/roll ?roll :skill/name ?name
+                                   :skill/description ?description) ?entry])
+                   (and [(not (clojure.string/includes? ?result ":"))]
+                        [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]))]
+               db #"(?m)^(d\d+) Bonus Skill\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$" #"(\w+): (.+)")))
 
 (comment
   (bonus-skill-table db))
@@ -1325,7 +1371,8 @@
 (defn disciplines
   "The six disciplines with their introductions and core technique names."
   {:query/book :stars-without-number :query/chapter :psionics
-   :query/pages [32 43] :query/kind :entities}
+   :query/pages [32 43] :query/kind :entities
+   :resource/kind :collection :resource/entity :discipline}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?pattern ?subheading ?clean
@@ -1346,7 +1393,8 @@
 (defn core-techniques
   "Each discipline's core technique with integer levels 0 through 4."
   {:query/book :stars-without-number :query/chapter :psionics
-   :query/pages [32 43] :query/kind :entities}
+   :query/pages [32 43] :query/kind :entities
+   :resource/kind :collection :resource/entity :technique}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?pattern ?level-start ?levels-query ?levels-pattern ?clean
@@ -1369,7 +1417,8 @@
 (defn techniques
   "Optional techniques by discipline, printed page and required level."
   {:query/book :stars-without-number :query/chapter :psionics
-   :query/pages [32 43] :query/kind :entities}
+   :query/pages [32 43] :query/kind :entities
+   :resource/kind :collection :resource/entity :technique}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?section ?odd-header ?pages ?technique ?clean
@@ -1398,17 +1447,19 @@
 (defn torching-table
   "One result for every face, including the two printed ranges."
   {:query/book :stars-without-number :query/chapter :psionics
-   :query/pages [31 31] :query/kind :table}
+   :query/pages [31 31] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?rows]]
-         [(re-seq ?row ?rows) [[_ ?range ?result]]]
-         [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
-         [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]]
-       db #"(?m)^(d\d+) Torching Result\n((?:\d[^\n]+\n)+)" #"(?m)^([\d-]+) (.+)$"))
+  (dice-table "Torching Result"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?rows]]
+                 [(re-seq ?row ?rows) [[_ ?range ?result]]]
+                 [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
+                 [(hash-map :table/die ?die :table/roll ?roll :table/result ?result) ?entry]]
+               db #"(?m)^(d\d+) Torching Result\n((?:\d[^\n]+\n)+)" #"(?m)^([\d-]+) (.+)$")))
 
 (comment
   (torching-table db))
@@ -1428,7 +1479,8 @@
 (defn character-creation-rules
   "Explanations, examples and sidebars, excluding the separate game tables."
   {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [3 27] :query/kind :rules}
+   :query/pages [3 27] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (d/q section-query db
        [[3 0 #"(?ms)^(Rolling a Character)\n(.*?)^CHARACTER CREATION$"]
@@ -1472,7 +1524,8 @@
 (defn psionics-rules
   "Psionics rules and sidebars, including the continuation after the torching table."
   {:query/book :stars-without-number :query/chapter :psionics
-   :query/pages [29 43] :query/kind :rules}
+   :query/pages [29 43] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (d/q section-query db
        [[29 0 #"(?ms)^(PSIONICS)\n(.*?)^Psychic Characters and Training$"]
@@ -1554,39 +1607,55 @@
 (comment
   (cell-value "10,000"))
 
-(defn- stat-table [db header row columns]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?header ?row ?columns ?value
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?header ?text) [_ ?body]]
-         [(re-seq ?row ?body) [?match ...]]
-         [(rest ?match) ?cells]
-         [(mapv ?value ?cells) ?values]
-         [(zipmap ?columns ?values) ?entry]]
-       db (re-pattern (str "(?ms)^" (java.util.regex.Pattern/quote header)
-                           "\\n(.*?)(?=^\\d+• |^[^\\n•]{1,60} •\\d+|\\z)"))
-       row columns cell-value))
+(defn- stat-table [db kind labels row fields & {:keys [stop note-pattern]}]
+  (let [heading (->> labels
+                     (mapcat #(str/split % #" "))
+                     (map #(java.util.regex.Pattern/quote %))
+                     (str/join "\\s+"))
+        scope (re-pattern (str "(?ms)^" heading
+                               "\\n(.*?)(?=" (when stop (str "^" stop "|"))
+                               "^\\d+• |^[^\\n•]{1,60} •\\d+|\\z)"))
+        [rows notes]
+        (d/q '[:find [(distinct ?entry) ?notes]
+               :in $ ?header ?row ?fields ?value ?footnote
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-find ?header ?text) [_ ?body]]
+               [(?footnote ?body ?text) ?notes]
+               [(re-seq ?row ?body) [?match ...]]
+               [(rest ?match) ?cells]
+               [(mapv ?value ?cells) ?values]
+               [(zipmap ?fields ?values) ?entry]]
+             db scope row fields cell-value
+             (fn [body text]
+               (if note-pattern
+                 (mapv prose (re-seq note-pattern text))
+                 (vec (mapcat #(str/split % #"\h+(?=@ )")
+                              (re-seq #"(?m)^[*#@] .+$" body))))))]
+    (cond-> (assoc (table kind labels rows) :table/fields fields)
+      (seq notes) (assoc :table/notes notes))))
 
 (comment
-  (stat-table db "Circumstance Mod"
+  (stat-table db :lookup ["Circumstance" "Mod"]
               #"(?m)^(.+) ([+-]\d+)\h*$"
               [:hit-roll/circumstance :hit-roll/modifier]))
 
 ;;; Tables with a printed die and a result for each face or range.
 
 (defn- roll-table [db tables]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?tables ?row ?clean
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-seq ?tables ?text) [[_ ?die ?title ?body]]]
-         [(re-seq ?row ?body) [[_ ?range ?raw]]]
-         [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
-         [(?clean ?raw) ?result]
-         [(hash-map :table/name ?title :table/die ?die
-                    :table/roll ?roll :table/result ?result) ?entry]]
-       db tables #"(?ms)^(\d+(?:-\d+)?) (.*?)(?=^\d+(?:-\d+)? |\z)" prose))
+  (into #{}
+        (map (fn [[die title rows]] (dice-table title [die rows])))
+        (d/q '[:find ?die ?title (distinct ?entry)
+               :in $ ?tables ?row ?clean
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-seq ?tables ?text) [[_ ?die ?title ?body]]]
+               [(re-seq ?row ?body) [[_ ?range ?raw]]]
+               [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
+               [(?clean ?raw) ?result]
+               [(hash-map :table/name ?title :table/die ?die
+                          :table/roll ?roll :table/result ?result) ?entry]]
+             db tables #"(?ms)^(\d+(?:-\d+)?) (.*?)(?=^\d+(?:-\d+)? |\z)" prose)))
 
 (comment
   (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)"))
@@ -1594,33 +1663,37 @@
 ;; Each independent column has its own result for the same die. Derive
 ;; the column names from the header cells, before the first printed 1.
 (defn- column-rolls [db page table-ns headings]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?runs ?page-number ?namespace ?headings ?end? ?skip-label? ?before-first? ?slug ?decode
-         :where
-         [(q ?runs $ ?page-number) ?pairs]
-         [(into (sorted-map) ?pairs) ?ordered]
-         [(vals ?ordered) ?strings]
-         [(partition-by ?end? ?strings) [?group ...]]
-         [(drop-while ?skip-label? ?group) ?table]
-         [(second ?table) ?label0]
-         [(contains? ?headings ?label0)]
-         [(take-while ?before-first? ?table) ?head]
-         [(count ?head) ?width]
-         [(first ?head) ?die]
-         [(rest ?head) ?labels]
-         [(drop ?width ?table) ?data]
-         [(partition ?width ?data) [?row ...]]
-         [(first ?row) ?face]
-         [(parse-long ?face) ?roll]
-         [(rest ?row) ?cells]
-         [(zipmap ?labels ?cells) [[?label ?cell]]]
-         [(?slug ?label) ?field]
-         [(keyword ?namespace ?field) ?key]
-         [(?decode ?cell) ?result]
-         [(hash-map :table/die ?die :table/roll ?roll :table/name ?key
-                    :table/result ?result) ?entry]]
-       db page-runs page table-ns headings keyword? #(= "Behavioral Traits" %) #(not= "1" %) normalize-label
-       #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"})))
+  (into #{}
+        (map (fn [[die key title rows]]
+               (assoc (dice-table title [die rows]) :table/key key)))
+        (d/q '[:find ?die ?key ?title (distinct ?entry)
+               :in $ ?runs ?page-number ?namespace ?headings ?end? ?skip-label? ?before-first? ?slug ?decode
+               :where
+               [(q ?runs $ ?page-number) ?pairs]
+               [(into (sorted-map) ?pairs) ?ordered]
+               [(vals ?ordered) ?strings]
+               [(partition-by ?end? ?strings) [?group ...]]
+               [(drop-while ?skip-label? ?group) ?table]
+               [(second ?table) ?label0]
+               [(contains? ?headings ?label0)]
+               [(take-while ?before-first? ?table) ?head]
+               [(count ?head) ?width]
+               [(first ?head) ?die]
+               [(rest ?head) ?labels]
+               [(drop ?width ?table) ?data]
+               [(partition ?width ?data) [?row ...]]
+               [(first ?row) ?face]
+               [(parse-long ?face) ?roll]
+               [(rest ?row) ?cells]
+               [(zipmap ?labels ?cells) [[?label ?cell]]]
+               [(?decode ?label) ?title]
+               [(?slug ?label) ?field]
+               [(keyword ?namespace ?field) ?key]
+               [(?decode ?cell) ?result]
+               [(hash-map :table/die ?die :table/roll ?roll :table/name ?key
+                          :table/result ?result) ?entry]]
+             db page-runs page table-ns headings keyword? #(= "Behavioral Traits" %) #(not= "1" %) normalize-label
+             #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))))
 
 (comment
   (column-rolls db 180 "problem" #{"The Restraint"}))
@@ -1628,41 +1701,50 @@
 (defn- linked-rolls [db page]
   ;; The first d8 determines which two independent d10 columns to roll on.
   ;; One row group contains a face and label, then five pairs of ranges.
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?runs ?number ?end? ?decode
-         :where
-         [(q ?runs $ ?number) ?pairs]
-         [(into (sorted-map) ?pairs) ?ordered]
-         [(vals ?ordered) ?strings]
-         [(partition-by ?end? ?strings) [?group ...]]
-         [(first ?group) ?die]
-         [(= "d8" ?die)]
-         [(take 6 ?group) [_ ?title ?left-die ?left ?right-die ?right]]
-         [(drop 6 ?group) ?data]
-         [(partition 22 ?data) [?block ...]]
-         [(first ?block) ?face]
-         [(parse-long ?face) ?roll]
-         [(second ?block) ?label]
-         [(?decode ?label) ?result]
-         [(?decode ?title) ?name]
-         [(drop 2 ?block) ?cells]
-         [(partition 4 ?cells) ?rows]
-         [(q [:find (distinct ?child) .
-              :in [[?a ?b ?c ?d]] ?die1 ?key1 ?die2 ?key2 ?format
-              :where
-              [(vector ?die1 ?key1 ?a ?b) ?first]
-              [(vector ?die2 ?key2 ?c ?d) ?second]
-              [(vector ?first ?second) [[?d10 ?header ?range ?value]]]
-              [(clojure.string/replace ?range "9-0" "9-10") ?span]
-              [(com.shc.stars-without-numbers.chapters/attribute-score-range ?span) [?i ...]]
-              [(?format ?value) ?outcome]
-              [(?format ?header) ?column]
-              [(hash-map :table/name ?column :table/die ?d10 :table/roll ?i
-                         :table/result ?outcome) ?child]]
-             ?rows ?left-die ?left ?right-die ?right ?decode) ?children]
-         [(hash-map :table/name ?name :table/die ?die :table/roll ?roll
-                    :table/result ?result :table/rolls ?children) ?entry]]
-       db page-runs page keyword? #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"})))
+  (let [[die title rows]
+          (d/q '[:find [?die ?name (distinct ?entry)]
+                 :in $ ?runs ?number ?end? ?decode
+                 :where
+                 [(q ?runs $ ?number) ?pairs]
+                 [(into (sorted-map) ?pairs) ?ordered]
+                 [(vals ?ordered) ?strings]
+                 [(partition-by ?end? ?strings) [?group ...]]
+                 [(first ?group) ?die]
+                 [(= "d8" ?die)]
+                 [(take 6 ?group) [_ ?title ?left-die ?left ?right-die ?right]]
+                 [(drop 6 ?group) ?data]
+                 [(partition 22 ?data) [?block ...]]
+                 [(first ?block) ?face]
+                 [(parse-long ?face) ?roll]
+                 [(second ?block) ?label]
+                 [(?decode ?label) ?result]
+                 [(?decode ?title) ?name]
+                 [(drop 2 ?block) ?cells]
+                 [(partition 4 ?cells) ?rows]
+                 [(q [:find ?column ?d10 (distinct ?child)
+                      :in [[?a ?b ?c ?d]] ?die1 ?key1 ?die2 ?key2 ?format
+                      :where
+                      [(vector ?die1 ?key1 ?a ?b) ?first]
+                      [(vector ?die2 ?key2 ?c ?d) ?second]
+                      [(vector ?first ?second) [[?d10 ?header ?range ?value]]]
+                      [(clojure.string/replace ?range "9-0" "9-10") ?span]
+                      [(com.shc.stars-without-numbers.chapters/attribute-score-range ?span) [?i ...]]
+                      [(?format ?value) ?outcome]
+                      [(?format ?header) ?column]
+                      [(hash-map :table/name ?column :table/die ?d10 :table/roll ?i
+                                 :table/result ?outcome) ?child]]
+                     ?rows ?left-die ?left ?right-die ?right ?decode) ?columns]
+                 [(q [:find (distinct ?table) .
+                      :in [[?column ?d10 ?outcomes]]
+                      :where
+                      [(vector ?d10 ?column) ?labels]
+                      [(hash-map :resource/kind :table :table/kind :dice :table/name ?column
+                                 :table/columns ?labels :table/die ?d10 :table/rows ?outcomes) ?table]]
+                     ?columns) ?children]
+                 [(hash-map :table/name ?name :table/die ?die :table/roll ?roll
+                            :table/result ?result :table/tables ?children) ?entry]]
+               db page-runs page keyword? #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))]
+    (dice-table title [die rows])))
 
 (comment
   (linked-rolls db 181))
@@ -1671,7 +1753,8 @@
 
 (defn into-the-waiting-night-rules
   {:query/book :stars-without-number :query/chapter :into-the-waiting-night
-   :query/pages [1 1] :query/kind :rules}
+   :query/pages [1 1] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(A Word to Newbies\n.*?)^Rolling a Character$" 1
                  "A Word to Newbies|INTO THE WAITING NIGHT"))
@@ -1683,7 +1766,8 @@
 
 (defn systems-rules
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [45 59] :query/kind :rules}
+   :query/pages [45 59] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(SYSTEMS\n.*?)^EQUIPMENT AND VEHICLES$" 45
                  (str "SYSTEMS|The Basic Mechanics|Using the Systems|Poison and Peril|"
@@ -1705,28 +1789,31 @@
 
 (defn skill-check-difficulties
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [47 47] :query/kind :table}
+   :query/pages [47 47] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :skill-check}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?scope ?row ?clean ?value
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?scope ?text) [_ ?body]]
-         [(re-seq ?row ?body) [[_ ?label ?raw]]]
-         [(?value ?label) ?difficulty]
-         [(?clean ?raw) ?description]
-         [(hash-map :skill-check/difficulty ?difficulty :skill-check/description ?description) ?entry]]
-       db #"(?ms)^Skill Check Difficulties\n(.*?)^48• Combat$"
-       #"(?ms)^(\d+\+?) (.*?)(?=^\d+\+? |\z)" prose cell-value))
+  (table :lookup ["Skill Check Difficulties"]
+    (d/q '[:find (distinct ?entry) .
+           :in $ ?scope ?row ?clean ?value
+           :where
+           [_ :PDFTextStripper/getText ?text]
+           [(re-find ?scope ?text) [_ ?body]]
+           [(re-seq ?row ?body) [[_ ?label ?raw]]]
+           [(?value ?label) ?difficulty]
+           [(?clean ?raw) ?description]
+           [(hash-map :skill-check/difficulty ?difficulty :skill-check/description ?description) ?entry]]
+         db #"(?ms)^Skill Check Difficulties\n(.*?)^48• Combat$"
+         #"(?ms)^(\d+\+?) (.*?)(?=^\d+\+? |\z)" prose cell-value)))
 
 (comment
   (skill-check-difficulties db))
 
 (defn hit-roll-modifiers
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [49 49] :query/kind :table}
+   :query/pages [49 49] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :hit-roll}
   [db]
-  (stat-table db "Circumstance Mod"
+  (stat-table db :lookup ["Circumstance" "Mod"]
               #"(?m)^(.+) ([+-]\d+)\h*$"
               [:hit-roll/circumstance :hit-roll/modifier]))
 
@@ -1735,9 +1822,10 @@
 
 (defn hacking-actions
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [55 55] :query/kind :table}
+   :query/pages [55 55] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :hacking}
   [db]
-  (stat-table db "Common Hacking Actions Difficulty"
+  (stat-table db :lookup ["Common Hacking Actions" "Difficulty"]
               #"(?m)^(.+) (\d+)\h*$"
               [:hacking/action :hacking/difficulty]))
 
@@ -1746,28 +1834,32 @@
 
 (defn hacking-modifiers
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [55 55] :query/kind :table}
+   :query/pages [55 55] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :hacking}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-seq ?table ?text) [[_ ?title ?body]]]
-         [(re-seq ?row ?body) [[_ ?description ?number]]]
-         [(parse-long ?number) ?modifier]
-         [(hash-map :table/name ?title :hacking/description ?description
-                    :hacking/modifier ?modifier) ?entry]]
-       db #"(?m)^(Hacking Circumstances|Types of Systems) Modifier\n((?:.+ [+-]\d+\n)+)"
-       #"(?m)^(.+) ([+-]\d+)$"))
+  (into #{}
+        (map (fn [[title rows]] (table :lookup [title "Modifier"] rows)))
+        (d/q '[:find ?title (distinct ?entry)
+               :in $ ?table ?row
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-seq ?table ?text) [[_ ?title ?body]]]
+               [(re-seq ?row ?body) [[_ ?description ?number]]]
+               [(parse-long ?number) ?modifier]
+               [(hash-map :table/name ?title :hacking/description ?description
+                          :hacking/modifier ?modifier) ?entry]]
+             db #"(?m)^(Hacking Circumstances|Types of Systems) Modifier\n((?:.+ [+-]\d+\n)+)"
+             #"(?m)^(.+) ([+-]\d+)$")))
 
 (comment
   (hacking-modifiers db))
 
 (defn experience-table
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [56 56] :query/kind :table}
+   :query/pages [56 56] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :character}
   [db]
-  (stat-table db "Character Level Total Experience Required"
+  (stat-table db :lookup ["Character Level" "Total Experience Required"]
               #"(?m)^(\d+\+?) (.+)\h*$"
               [:character/level :character/total-experience-required]))
 
@@ -1776,9 +1868,10 @@
 
 (defn skill-point-costs
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [57 57] :query/kind :table}
+   :query/pages [57 57] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :skill}
   [db]
-  (stat-table db "New Skill\nLevel\nSkill Point\nCost\nMinimum\nCharacter Level"
+  (stat-table db :lookup ["New Skill Level" "Skill Point Cost" "Minimum Character Level"]
               #"(?m)^(\d+) (\d+) (\d+)\h*$"
               [:skill/level :skill/point-cost :skill/minimum-character-level]))
 
@@ -1787,9 +1880,10 @@
 
 (defn attribute-boost-costs
   {:query/book :stars-without-number :query/chapter :systems
-   :query/pages [57 57] :query/kind :table}
+   :query/pages [57 57] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :attribute}
   [db]
-  (stat-table db "Attribute\nBoost\nSkill Point\nCost\nMinimum\nCharacter Level"
+  (stat-table db :lookup ["Attribute Boost" "Skill Point Cost" "Minimum Character Level"]
               #"(?m)^(\w+) (\d+) (\d+)\h*$"
               [:attribute/boost :attribute/skill-point-cost :attribute/minimum-character-level]))
 
@@ -1800,7 +1894,8 @@
 
 (defn equipment-and-vehicles-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [61 91] :query/kind :rules}
+   :query/pages [61 91] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(EQUIPMENT AND VEHICLES\n.*?)^STARSHIPS$" 61
                  (str "EQUIPMENT AND VEHICLES|Encumbrance|Credits and Money|Equipment Legality|"
@@ -1821,33 +1916,36 @@
 
 (defn armor-items
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [65 65] :query/kind :table}
+   :query/pages [65 65] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :armor}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?header ?category ?row ?value
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?header ?text) [_ ?table]]
-         [(re-seq ?category ?table) [[_ ?type ?body]]]
-         [(re-seq ?row ?body) [[_ ?name ?armor ?price ?weight ?tech]]]
-         [(?value ?armor) ?ac]
-         [(?value ?price) ?cost]
-         [(parse-long ?weight) ?enc]
-         [(parse-long ?tech) ?tl]
-         [(hash-map :armor/name ?name :armor/category ?type :armor/ac ?ac
-                    :armor/cost ?cost :armor/enc ?enc :armor/tl ?tl) ?entry]]
-       db #"(?ms)^Armor Type Armor Class Cost Enc. Tech Level\n(.*?)^66•"
-       #"(?ms)^(\w+ Armor)\n(.*?)(?=^\w+ Armor$|\z)"
-       #"(?m)^(.+?) (\d+(?:/\+1 bonus)?) ([\d,]+) (\d+) (\d+)$" cell-value))
+  (table :reference ["Armor Type" "Armor Class" "Cost" "Enc." "Tech Level"]
+    (d/q '[:find (distinct ?entry) .
+           :in $ ?header ?category ?row ?value
+           :where
+           [_ :PDFTextStripper/getText ?text]
+           [(re-find ?header ?text) [_ ?table]]
+           [(re-seq ?category ?table) [[_ ?type ?body]]]
+           [(re-seq ?row ?body) [[_ ?name ?armor ?price ?weight ?tech]]]
+           [(?value ?armor) ?ac]
+           [(?value ?price) ?cost]
+           [(parse-long ?weight) ?enc]
+           [(parse-long ?tech) ?tl]
+           [(hash-map :armor/name ?name :armor/category ?type :armor/ac ?ac
+                      :armor/cost ?cost :armor/enc ?enc :armor/tl ?tl) ?entry]]
+         db #"(?ms)^Armor Type Armor Class Cost Enc. Tech Level\n(.*?)^66•"
+         #"(?ms)^(\w+ Armor)\n(.*?)(?=^\w+ Armor$|\z)"
+         #"(?m)^(.+?) (\d+(?:/\+1 bonus)?) ([\d,]+) (\d+) (\d+)$" cell-value)))
 
 (comment
   (armor-items db))
 
 (defn ranged-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [67 67] :query/kind :table}
+   :query/pages [67 67] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :weapon}
   [db]
-  (stat-table db "Ranged Weapon Dmg. Range Cost Magazine Attr. Enc TL"
+  (stat-table db :reference ["Ranged Weapon" "Dmg." "Range" "Cost" "Magazine" "Attr." "Enc" "TL"]
               #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\w+) (\d+) (\d+)\h*$"
               [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/attribute :weapon/enc :weapon/tl]))
 
@@ -1856,9 +1954,10 @@
 
 (defn melee-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [68 68] :query/kind :table}
+   :query/pages [68 68] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :weapon}
   [db]
-  (stat-table db "Weapon Damage Shock Attribute Cost Enc. TL"
+  (stat-table db :reference ["Weapon" "Damage" "Shock" "Attribute" "Cost" "Enc." "TL"]
               #"(?m)^(.+?) (\dd\S+) (.+) (Str(?:/Dex)?) (\S+) (\S+) (\S+)\h*$"
               [:weapon/name :weapon/damage :weapon/shock :weapon/attribute :weapon/cost :weapon/enc :weapon/tl]))
 
@@ -1867,9 +1966,10 @@
 
 (defn heavy-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [69 69] :query/kind :table}
+   :query/pages [69 69] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :weapon}
   [db]
-  (stat-table db "Heavy Weapon Dmg. Range Cost Mag Enc. Attr. TL"
+  (stat-table db :reference ["Heavy Weapon" "Dmg." "Range" "Cost" "Mag" "Enc." "Attr." "TL"]
               #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\S+) (\S+) (\d+)\h*$"
               [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/enc :weapon/attribute :weapon/tl]))
 
@@ -1878,32 +1978,40 @@
 
 (defn general-equipment
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [70 70] :query/kind :table}
+   :query/pages [70 70] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :equipment}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?scope ?tables ?row ?value
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?scope ?text) [_ ?page]]
-         [(re-seq ?tables ?page) [[_ ?category ?body]]]
-         [(re-seq ?row ?body) [[_ ?name ?price ?weight ?tech]]]
-         [(?value ?price) ?cost]
-         [(?value ?weight) ?enc]
-         [(?value ?tech) ?tl]
-         [(hash-map :equipment/category ?category :equipment/name ?name
-                    :equipment/cost ?cost :equipment/enc ?enc :equipment/tl ?tl) ?entry]]
-       db #"(?ms)^70• General Equipment(.*?)^General Equipment •71"
-       #"(?m)^([A-Za-z ]+) Cost(?:/Dose)? Enc\. TL\n((?:.+ [\d/]+\n)+)"
-       #"(?m)^(.+) (\S+) (\S+) (\S+)$" cell-value))
+  (into #{}
+        (map (fn [[category cost-label notes rows]]
+               (assoc (table :reference [category cost-label "Enc." "TL"] rows)
+                      :table/notes notes)))
+        (d/q '[:find ?category ?cost-label ?notes (distinct ?entry)
+               :in $ ?scope ?tables ?row ?value ?notes-for
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-find ?scope ?text) [_ ?page]]
+               [(?notes-for ?page) ?notes]
+               [(re-seq ?tables ?page) [[_ ?category ?cost-label ?body]]]
+               [(re-seq ?row ?body) [[_ ?name ?price ?weight ?tech]]]
+               [(?value ?price) ?cost]
+               [(?value ?weight) ?enc]
+               [(?value ?tech) ?tl]
+               [(hash-map :equipment/category ?category :equipment/name ?name
+                          :equipment/cost ?cost :equipment/enc ?enc :equipment/tl ?tl) ?entry]]
+             db #"(?ms)^70• General Equipment(.*?)^General Equipment •71"
+             #"(?m)^([A-Za-z ]+) (Cost(?:/Dose)?) Enc\. TL\n((?:.+ [\d/]+\n)+)"
+             #"(?m)^(.+) (\S+) (\S+) (\S+)$" cell-value
+             #(mapv prose (re-seq #"(?ms)^(?:Some encumbrance entries.*?hindrance\.|Other entries are marked.*?another Main Action\.)" %)))))
 
 (comment
   (general-equipment db))
 
 (defn lifestyle-costs
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [77 77] :query/kind :table}
+   :query/pages [77 77] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :lifestyle}
   [db]
-  (stat-table db "Lifestyle Cost/day" #"(?m)^(\w+) ([\d,]+)$"
+  (stat-table db :lookup ["Lifestyle" "Cost/day"] #"(?m)^(\w+) ([\d,]+)$"
               [:lifestyle/name :lifestyle/cost-per-day]))
 
 (comment
@@ -1911,19 +2019,22 @@
 
 (defn employee-wages
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [77 77] :query/kind :table}
+   :query/pages [77 77] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :employee}
   [db]
-  (stat-table db "Employee Wage/day" #"(?m)^([\w ]+) (\d+/\d+/\d+|Special)$"
-              [:employee/name :employee/wage-per-day]))
+  (stat-table db :lookup ["Employee" "Wage/day"] #"(?m)^([\w ]+) (\d+/\d+/\d+|Special)$"
+              [:employee/name :employee/wage-per-day]
+              :note-pattern #"(?s)The prices to the right reflect daily\s+wages for NPCs.*?professional skills\."))
 
 (comment
   (employee-wages db))
 
 (defn service-costs
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [77 77] :query/kind :table}
+   :query/pages [77 77] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :service}
   [db]
-  (stat-table db "Service Cost" #"(?m)^(.+) ([\d,]+(?:/\w+)?)$"
+  (stat-table db :lookup ["Service" "Cost"] #"(?m)^(.+) ([\d,]+(?:/\w+)?)$"
               [:service/name :service/cost]))
 
 (comment
@@ -1931,9 +2042,10 @@
 
 (defn vehicles
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [78 78] :query/kind :table}
+   :query/pages [78 78] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :vehicle}
   [db]
-  (stat-table db "Vehicle Cost Speed Armor HP Crew Tonnage TL"
+  (stat-table db :reference ["Vehicle" "Cost" "Speed" "Armor" "HP" "Crew" "Tonnage" "TL"]
               #"(?m)^(.+) ([\d,]+) (\d+) (\S+) (\d+) (\d+) (\d+) (\d+)\h*$"
               [:vehicle/name :vehicle/cost :vehicle/speed :vehicle/armor :vehicle/hp :vehicle/crew :vehicle/tonnage :vehicle/tl]))
 
@@ -1942,9 +2054,10 @@
 
 (defn drones
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [80 80] :query/kind :table}
+   :query/pages [80 80] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :drone}
   [db]
-  (stat-table db "Drone Model Cost Fittings AC Enc HP Range TL"
+  (stat-table db :reference ["Drone Model" "Cost" "Fittings" "AC" "Enc" "HP" "Range" "TL"]
               #"(?m)^(.+) ([\d,]+) (\d+) (\d+) (\d+) (\d+) (\d+ k?m) (\d+)\h*$"
               [:drone/model :drone/cost :drone/fittings :drone/ac :drone/enc :drone/hp :drone/range :drone/tl]))
 
@@ -1953,9 +2066,10 @@
 
 (defn drone-fittings
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [81 81] :query/kind :table}
+   :query/pages [81 81] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :drone-fitting}
   [db]
-  (stat-table db "Drone Fittings Cost TL"
+  (stat-table db :reference ["Drone Fittings" "Cost" "TL"]
               #"(?m)^(.+) ([\d,]+) (\d+)\h*$"
               [:drone-fitting/name :drone-fitting/cost :drone-fitting/tl]))
 
@@ -1964,9 +2078,10 @@
 
 (defn cyberware
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [83 83] :query/kind :table}
+   :query/pages [83 83] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :cyberware}
   [db]
-  (stat-table db "Cyberware Cost Strain TL"
+  (stat-table db :reference ["Cyberware" "Cost" "Strain" "TL"]
               #"(?m)^(.+?) ([\d,]+) (\S+) (\d+) (.+)\h*$"
               [:cyberware/name :cyberware/cost :cyberware/strain :cyberware/tl :cyberware/effect]))
 
@@ -1977,7 +2092,8 @@
 
 (defn starships-rules
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [93 119] :query/kind :rules}
+   :query/pages [93 119] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(STARSHIPS\n.*?)^THE HISTORY OF SPACE$" 93
                  (str "STARSHIPS|Acquiring Starships|Navies and Piracy|Starship Hulls|"
@@ -1999,9 +2115,10 @@
 
 (defn hulls
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [95 95] :query/kind :table}
+   :query/pages [95 95] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :hull}
   [db]
-  (stat-table db "Hull Type Cost Speed Armor HP Crew AC Power Mass Hard. Class"
+  (stat-table db :reference ["Hull Type" "Cost" "Speed" "Armor" "HP" "Crew" "AC" "Power" "Mass" "Hard." "Class"]
               #"(?m)^(.+) ([\d.]+[km]) (\S+) (\d+) (\d+) ([\d,/]+) (\d+) (\d+) (\d+) (\d+) (\w+)\h*$"
               [:hull/type :hull/cost :hull/speed :hull/armor :hull/hp :hull/crew :hull/ac :hull/power :hull/mass :hull/hardpoints :hull/class]))
 
@@ -2010,20 +2127,23 @@
 
 (defn ship-fittings
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [97 97] :query/kind :table}
+   :query/pages [97 97] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :ship-fitting}
   [db]
-  (stat-table db "Ship Fitting Cost Power Mass Class Effect"
+  (stat-table db :reference ["Ship Fitting" "Cost" "Power" "Mass" "Class" "Effect"]
               #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
-              [:ship-fitting/name :ship-fitting/cost :ship-fitting/power :ship-fitting/mass :ship-fitting/class :ship-fitting/effect]))
+              [:ship-fitting/name :ship-fitting/cost :ship-fitting/power :ship-fitting/mass :ship-fitting/class :ship-fitting/effect]
+              :note-pattern #"(?ms)^Some (?:costs are marked with an asterisk.*?capital ship\.|power and mass entries are marked.*?not 25,000\.)"))
 
 (comment
   (ship-fittings db))
 
 (defn ship-defenses
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [101 101] :query/kind :table}
+   :query/pages [101 101] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :ship-defense}
   [db]
-  (stat-table db "Ship Defense Cost Power Mass Class Effect"
+  (stat-table db :reference ["Ship Defense" "Cost" "Power" "Mass" "Class" "Effect"]
               #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
               [:ship-defense/name :ship-defense/cost :ship-defense/power :ship-defense/mass :ship-defense/class :ship-defense/effect]))
 
@@ -2032,9 +2152,10 @@
 
 (defn ship-weapons
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [103 103] :query/kind :table}
+   :query/pages [103 103] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :ship-weapon}
   [db]
-  (stat-table db "Ship Weapon Cost Dmg Power Mass Hard. Class TL Qualities"
+  (stat-table db :reference ["Ship Weapon" "Cost" "Dmg" "Power" "Mass" "Hard." "Class" "TL" "Qualities"]
               #"(?m)^(.+?) (\S+) (\S+) (\d+) (\d+) (\d+) (\w+) (\d+) (.+)\h*$"
               [:ship-weapon/name :ship-weapon/cost :ship-weapon/damage :ship-weapon/power :ship-weapon/mass :ship-weapon/hardpoints :ship-weapon/class :ship-weapon/tl :ship-weapon/qualities]))
 
@@ -2043,7 +2164,8 @@
 
 (defn example-starships
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [104 107] :query/kind :entities}
+   :query/pages [104 107] :query/kind :entities
+   :resource/kind :collection :resource/entity :ship}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?ship ?columns ?value ?scope ?header ?details ?clean
@@ -2076,11 +2198,22 @@
 
 (defn spike-drill-modifiers
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [111 111] :query/kind :table}
+   :query/pages [111 111] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :spike-drill}
   [db]
-  (stat-table db "Spike Drills"
-              #"(?m)^(.+) ([+-]?\d+)\h*$"
-              [:spike-drill/circumstance :spike-drill/modifier]))
+  (let [[base rows]
+        (d/q '[:find [?base (distinct ?entry)]
+               :in $ ?scope ?row
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-find ?scope ?text) [_ ?number ?body]]
+               [(parse-long ?number) ?base]
+               [(re-seq ?row ?body) [[_ ?label ?amount]]]
+               [(parse-long ?amount) ?modifier]
+               [(hash-map :spike-drill/circumstance ?label :spike-drill/modifier ?modifier) ?entry]]
+             db #"(?ms)^Spike Drills\nBase difficulty for a spike drill (\d+)\n(.*?)^3d6 Spike Drill Mishap"
+             #"(?m)^(.+) ([+-]\d+)\h*$")]
+    (assoc (table :lookup ["Spike Drills"] rows) :spike-drill/base-difficulty base)))
 
 (comment
   (spike-drill-modifiers db))
@@ -2088,27 +2221,31 @@
 (defn spike-drill-mishaps
   "Page 111 prints both 13–16 and 16–17. A roll of 16 has two outcomes."
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [111 111] :query/kind :table}
+   :query/pages [111 111] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (roll-table db #"(?ms)^(3d6) (Spike Drill Mishap)\n(.*?)^112•"))
+  (first (roll-table db #"(?ms)^(3d6) (Spike Drill Mishap)\n(.*?)^112•")))
 
 (comment
   (spike-drill-mishaps db))
 
 (defn ship-crises
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [118 118] :query/kind :table}
+   :query/pages [118 118] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :ship-crisis}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?body]]
-         [(re-seq ?row ?body) [[_ ?face ?name ?type]]]
-         [(parse-long ?face) ?roll]
-         [(hash-map :table/die ?die :table/roll ?roll
-                    :ship-crisis/name ?name :ship-crisis/type ?type) ?entry]]
-       db #"(?m)^(d10) Ship Crisis Type\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+) (\w+)$"))
+  (dice-table "Ship Crisis"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?body]]
+                 [(re-seq ?row ?body) [[_ ?face ?name ?type]]]
+                 [(parse-long ?face) ?roll]
+                 [(hash-map :table/die ?die :table/roll ?roll
+                            :ship-crisis/name ?name :ship-crisis/type ?type) ?entry]]
+               db #"(?m)^(d10) Ship Crisis Type\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+) (\w+)$")
+              "Type"))
 
 (comment
   (ship-crises db))
@@ -2117,7 +2254,8 @@
 
 (defn the-history-of-space-rules
   {:query/book :stars-without-number :query/chapter :the-history-of-space
-   :query/pages [121 127] :query/kind :rules}
+   :query/pages [121 127] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(THE HISTORY OF SPACE\n.*?)^SECTOR CREATION$" 121
                  (str "THE HISTORY OF SPACE|In the Beginning|The First Wave of Colonization|Retrenchment and the Mandate|"
@@ -2129,20 +2267,25 @@
 
 (defn timeline
   {:query/book :stars-without-number :query/chapter :the-history-of-space
-   :query/pages [126 127] :query/kind :entities}
+   :query/pages [126 127] :query/kind :entities
+   :resource/kind :sequence :resource/entity :event}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?scope ?header ?event ?clean
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?scope ?text) [_ ?pages]]
-         [(clojure.string/replace ?pages ?header "") ?body]
-         [(re-seq ?event ?body) [[_ ?digits ?raw]]]
-         [(parse-long ?digits) ?year]
-         [(?clean ?raw) ?description]
-         [(hash-map :event/year ?year :event/description ?description) ?entry]]
-       db #"(?ms)^A Timeline of the Future\n(.*?)^SECTOR CREATION$" running-head
-       #"(?ms)^(\d{4}): (.*?)(?=^\d{4}: |\z)" prose))
+  (->> (d/q '[:find ?i ?entry
+              :in $ ?scope ?header ?event ?clean
+              :where
+              [_ :PDFTextStripper/getText ?text]
+              [(re-find ?scope ?text) [_ ?pages]]
+              [(clojure.string/replace ?pages ?header "") ?body]
+              [(re-seq ?event ?body) ?events]
+              [(map-indexed vector ?events) [[?i [_ ?digits ?raw]]]]
+              [(parse-long ?digits) ?year]
+              [(?clean ?raw) ?description]
+              [(hash-map :event/year ?year :event/description ?description) ?entry]]
+            db #"(?ms)^A Timeline of the Future\n(.*?)^SECTOR CREATION$" running-head
+            #"(?ms)^(\d{4}): (.*?)(?=^\d{4}: |\z)" prose)
+       (into (sorted-map))
+       vals
+       vec))
 
 (comment
   (timeline db))
@@ -2151,7 +2294,8 @@
 
 (defn sector-creation-rules
   {:query/book :stars-without-number :query/chapter :sector-creation
-   :query/pages [129 171] :query/kind :rules}
+   :query/pages [129 171] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(SECTOR CREATION\n.*?)^ADVENTURE CREATION$" 129
                  (str "SECTOR CREATION|The Nature of Sectors|Sectors In Your Game|Creating a Stellar Sector|"
@@ -2168,21 +2312,23 @@
 (defn world-tag-index
   "Read down the four d100 columns. Area 51 contains a number and 00 means 100."
   {:query/book :stars-without-number :query/chapter :sector-creation
-   :query/pages [132 132] :query/kind :table}
+   :query/pages [132 132] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :world-tag}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?rows]]
-         [(re-seq ?row ?rows) [?line ...]]
-         [(rest ?line) ?cells]
-         [(partition 2 ?cells) [[?number ?name]]]
-         [(parse-long ?number) ?face]
-         [(get {0 100} ?face ?face) ?roll]
-         [(hash-map :table/die ?die :table/roll ?roll :world-tag/name ?name) ?entry]]
-       db #"(?ms)^(d100) Tag d100 Tag d100 Tag d100 Tag\n(.*?)^Assigning World Tags"
-       #"(?m)^(\d+) (.+?) (2[6-9]|[34]\d|50) (.+?) (5[1-9]|6\d|7[0-5]) (.+?) (\d+) (.+)$"))
+  (dice-table "Tag"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?rows]]
+                 [(re-seq ?row ?rows) [?line ...]]
+                 [(rest ?line) ?cells]
+                 [(partition 2 ?cells) [[?number ?name]]]
+                 [(parse-long ?number) ?face]
+                 [(get {0 100} ?face ?face) ?roll]
+                 [(hash-map :table/die ?die :table/roll ?roll :world-tag/name ?name) ?entry]]
+               db #"(?ms)^(d100) Tag d100 Tag d100 Tag d100 Tag\n(.*?)^Assigning World Tags"
+               #"(?m)^(\d+) (.+?) (2[6-9]|[34]\d|50) (.+?) (5[1-9]|6\d|7[0-5]) (.+?) (\d+) (.+)$")))
 
 (comment
   (world-tag-index db))
@@ -2190,9 +2336,10 @@
 (defn world-tags
   "Join the tag headings to the percentile index, preserving all five prompt fields."
   {:query/book :stars-without-number :query/chapter :sector-creation
-   :query/pages [132 159] :query/kind :entities}
+   :query/pages [132 159] :query/kind :entities
+   :resource/kind :collection :resource/entity :world-tag}
   [db]
-  (let [index (world-tag-index db)
+  (let [index (:table/rows (world-tag-index db))
         titles (str/join "|" (map #(java.util.regex.Pattern/quote (:world-tag/name %)) index))]
     (d/q '[:find (distinct ?entry) .
            :in $ [?tag ...] ?scope ?headers ?pattern ?clean
@@ -2223,26 +2370,31 @@
 (defn world-generation-tables
   "Atmosphere, temperature, biosphere, population and tech level."
   {:query/book :stars-without-number :query/chapter :sector-creation
-   :query/pages [160 168] :query/kind :table}
+   :query/pages [160 168] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-seq ?table ?text) [[_ ?title ?die ?rows]]]
-         [(re-seq ?row ?rows) [[_ ?range ?result]]]
-         [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
-         [(hash-map :table/name ?title :table/die ?die :table/roll ?roll
-                    :table/result ?result) ?entry]]
-       db #"(?ms)^16[02468]• ([^\n]+)\n.*?^(2d6) Type\n((?:\d[^\n]*\n)+)"
-       #"(?m)^([\d-]+) (.+)$"))
+  (into #{}
+        (map (fn [[die title rows]]
+               (assoc (dice-table "Type" [die rows]) :table/name title)))
+        (d/q '[:find ?die ?title (distinct ?entry)
+               :in $ ?table ?row
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-seq ?table ?text) [[_ ?title ?die ?rows]]]
+               [(re-seq ?row ?rows) [[_ ?range ?result]]]
+               [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
+               [(hash-map :table/name ?title :table/die ?die :table/roll ?roll
+                          :table/result ?result) ?entry]]
+             db #"(?ms)^16[02468]• ([^\n]+)\n.*?^(2d6) Type\n((?:\d[^\n]*\n)+)"
+             #"(?m)^([\d-]+) (.+)$")))
 
 (comment
   (world-generation-tables db))
 
 (defn other-world-tables
   {:query/book :stars-without-number :query/chapter :sector-creation
-   :query/pages [170 170] :query/kind :table}
+   :query/pages [170 170] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (column-rolls db 170 "world" #{"Origin of the World"}))
 
@@ -2251,7 +2403,8 @@
 
 (defn system-points-of-interest
   {:query/book :stars-without-number :query/chapter :sector-creation
-   :query/pages [171 171] :query/kind :table}
+   :query/pages [171 171] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (linked-rolls db 171))
 
@@ -2262,7 +2415,8 @@
 
 (defn adventure-creation-rules
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [173 191] :query/kind :rules}
+   :query/pages [173 191] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(ADVENTURE CREATION\n.*?)^XENOBESTIARY$" 173
                  (str "ADVENTURE CREATION|Identify Your Needs|Choose Ingredients|Assemble the Outline|"
@@ -2275,9 +2429,10 @@
 
 (defn adventure-rewards
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [178 178] :query/kind :table}
+   :query/pages [178 178] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :reward}
   [db]
-  (stat-table db "Reward Type Amount" #"(?m)^(.+?) ([\d,]+(?: million| / day)?)$"
+  (stat-table db :reference ["Reward Type" "Amount"] #"(?m)^(.+?) ([\d,]+(?: million| / day)?)$"
               [:reward/type :reward/amount]))
 
 (comment
@@ -2285,7 +2440,8 @@
 
 (defn problem-tables
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [180 180] :query/kind :table}
+   :query/pages [180 180] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (column-rolls db 180 "problem" #{"The Restraint"}))
 
@@ -2294,7 +2450,8 @@
 
 (defn conflict-table
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [181 181] :query/kind :table}
+   :query/pages [181 181] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (linked-rolls db 181))
 
@@ -2303,7 +2460,8 @@
 
 (defn people-tables
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [182 183] :query/kind :table}
+   :query/pages [182 183] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (into (column-rolls db 182 "person" #{"Initial Manner"})
         (column-rolls db 183 "person" #{"Their Motivation" "Their Power"})))
@@ -2313,7 +2471,8 @@
 
 (defn place-tables
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [184 184] :query/kind :table}
+   :query/pages [184 184] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (column-rolls db 184 "place" #{"Reward"}))
 
@@ -2322,7 +2481,8 @@
 
 (defn hazard-table
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [185 185] :query/kind :table}
+   :query/pages [185 185] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (linked-rolls db 185))
 
@@ -2331,20 +2491,22 @@
 
 (defn adventure-seeds
   {:query/book :stars-without-number :query/chapter :adventure-creation
-   :query/pages [186 190] :query/kind :table}
+   :query/pages [186 190] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :adventure-seed}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?scope ?header ?row ?clean
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?scope ?text) [_ ?pages]]
-         [(clojure.string/replace ?pages ?header "") ?body]
-         [(re-seq ?row ?body) [[_ ?digits ?raw]]]
-         [(parse-long ?digits) ?roll]
-         [(?clean ?raw) ?description]
-         [(hash-map :table/die "d100" :table/roll ?roll :adventure-seed/description ?description) ?entry]]
-       db #"(?ms)^186• Adventure Seeds\n(.*?)^An Example of Adventure Creation •191" running-head
-       #"(?ms)^(\d+)\.\t\h*(.*?)(?=^\d+\.\t|\z)" prose))
+  (dice-table "Adventure Seeds"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?die ?scope ?header ?row ?clean
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?scope ?text) [_ ?pages]]
+                 [(clojure.string/replace ?pages ?header "") ?body]
+                 [(re-seq ?row ?body) [[_ ?digits ?raw]]]
+                 [(parse-long ?digits) ?roll]
+                 [(?clean ?raw) ?description]
+                 [(hash-map :table/die ?die :table/roll ?roll :adventure-seed/description ?description) ?entry]]
+               db "d100" #"(?ms)^186• Adventure Seeds\n(.*?)^An Example of Adventure Creation •191" running-head
+               #"(?ms)^(\d+)\.\t\h*(.*?)(?=^\d+\.\t|\z)" prose)))
 
 (comment
   (adventure-seeds db))
@@ -2353,7 +2515,8 @@
 
 (defn xenobestiary-rules
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [193 209] :query/kind :rules}
+   :query/pages [193 209] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(XENOBESTIARY\n.*?)^FACTIONS$" 193
                  (str "XENOBESTIARY|Handling Potential Combat|The Reaction Roll|Humanity|"
@@ -2371,29 +2534,34 @@
 
 (defn reaction-table
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [193 193] :query/kind :table}
+   :query/pages [193 193] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)"))
+  (first (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)")))
 
 (comment
   (reaction-table db))
 
 (defn npcs
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [195 195] :query/kind :table}
+   :query/pages [195 195] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :npc}
   [db]
-  (stat-table db "General NPC Type HD AC Atk. Dmg. Move ML Skills Saves"
-              #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
-              [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]))
+  (set (for [title ["General NPC Type" "Specific Examples"]]
+         (stat-table db :reference [title "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
+                    #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
+                    [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
+                    :stop (when (= title "General NPC Type") "Specific Examples HD AC ")))))
 
 (comment
   (npcs db))
 
 (defn expert-system-levels
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [196 196] :query/kind :table}
+   :query/pages [196 196] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :expert-system}
   [db]
-  (stat-table db "Level HD Atk. Skill Save Cost"
+  (stat-table db :lookup ["Level" "HD" "Atk." "Skill" "Save" "Cost"]
               #"(?m)^(\d+) (\S+) (\S+) (\S+) (.+) (\S+)\h*$"
               [:expert-system/level :expert-system/hd :expert-system/attack :expert-system/skill :expert-system/save :expert-system/cost]))
 
@@ -2402,9 +2570,10 @@
 
 (defn robots
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [197 197] :query/kind :table}
+   :query/pages [197 197] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :npc}
   [db]
-  (stat-table db "Robot Type HD AC Atk. Dmg. Move ML Skills Saves Cost"
+  (stat-table db :reference ["Robot Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves" "Cost"]
               #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+) ([\d,]+)\h*$"
               [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves :npc/cost]))
 
@@ -2413,9 +2582,10 @@
 
 (defn beasts
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [200 200] :query/kind :table}
+   :query/pages [200 200] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :npc}
   [db]
-  (stat-table db "Beast Type HD AC Atk. Dmg. Move ML Skills Saves"
+  (stat-table db :reference ["Beast Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
               #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
               [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]))
 
@@ -2424,16 +2594,18 @@
 
 (defn creature-tables
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [201 207] :query/kind :table}
+   :query/pages [201 207] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (roll-table db #"(?m)^(d\d+) (Basic Animal Features|Harmful Discharges|Alien Body Traits|Social Structure)\n((?:\d.+\n)+)"))
+  (roll-table db #"(?m)^(d\d+) (Basic Animal Features|Harmful Discharges|Alien Body Traits|Social Structure)\n((?:\d+(?:-\d+)? .+\n)+)"))
 
 (comment
   (creature-tables db))
 
 (defn beast-body-table
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [201 201] :query/kind :table}
+   :query/pages [201 201] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
   (column-rolls db 201 "beast" #{"Body Plan" "Predator"}))
 
@@ -2442,43 +2614,48 @@
 
 (defn poison-table
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [201 201] :query/kind :table}
+   :query/pages [201 201] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :poison}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?table ?row ?wrap
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?table ?text) [_ ?die ?body]]
-         [(re-seq ?row ?body) [[_ ?digits ?effect ?onset ?duration]]]
-         [(parse-long ?digits) ?roll]
-         [(clojure.string/replace ?effect ?wrap " ") ?poison]
-         [(hash-map :table/die ?die :table/roll ?roll :poison/effect ?poison
-                    :poison/onset ?onset :poison/duration ?duration) ?entry]]
-       db #"(?ms)^(d6) Poison Onset Duration\n(.*?)^You can roll"
-       #"(?ms)^(\d) (.*?)\s(Instant|1(?:d6)? \w+) (1(?:0|d6)? \w+)$" #"\s+"))
+  (dice-table "Poison"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row ?wrap
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?body]]
+                 [(re-seq ?row ?body) [[_ ?digits ?effect ?onset ?duration]]]
+                 [(parse-long ?digits) ?roll]
+                 [(clojure.string/replace ?effect ?wrap " ") ?poison]
+                 [(hash-map :table/die ?die :table/roll ?roll :poison/effect ?poison
+                            :poison/onset ?onset :poison/duration ?duration) ?entry]]
+               db #"(?ms)^(d6) Poison Onset Duration\n(.*?)^You can roll"
+               #"(?ms)^(\d) (.*?)\s(Instant|1(?:d6)? \w+) (1(?:0|d6)? \w+)$" #"\s+")
+              "Onset" "Duration"))
 
 (comment
   (poison-table db))
 
 (defn alien-lenses
   {:query/book :stars-without-number :query/chapter :xenobestiary
-   :query/pages [204 206] :query/kind :table}
+   :query/pages [204 206] :query/kind :table
+   :resource/kind :table :table/kind :dice :resource/entity :lens}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?scope ?row ?header ?lens ?clean
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?scope ?text) [_ ?die ?rows ?pages]]
-         [(clojure.string/replace ?pages ?header "") ?body]
-         [(re-seq ?lens ?body) [[_ ?title ?raw]]]
-         [(re-seq ?row ?rows) [[_ ?digits ?name]]]
-         [(= ?title ?name)]
-         [(parse-long ?digits) ?roll]
-         [(?clean ?raw) ?description]
-         [(hash-map :table/die ?die :table/roll ?roll :lens/name ?name
-                    :lens/description ?description) ?entry]]
-       db #"(?ms)^(d20) Lens d20 Lens\n((?:\d[^\n]+\n)+)(.*?)^Aliens •207"
-       #"(\d+) (\w+)" running-head #"(?ms)^([A-Z]\w+)\n(.*?)(?=^[A-Z]\w+$|\z)" prose))
+  (dice-table "Lens"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?scope ?row ?header ?lens ?clean
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?scope ?text) [_ ?die ?rows ?pages]]
+                 [(clojure.string/replace ?pages ?header "") ?body]
+                 [(re-seq ?lens ?body) [[_ ?title ?raw]]]
+                 [(re-seq ?row ?rows) [[_ ?digits ?name]]]
+                 [(= ?title ?name)]
+                 [(parse-long ?digits) ?roll]
+                 [(?clean ?raw) ?description]
+                 [(hash-map :table/die ?die :table/roll ?roll :lens/name ?name
+                            :lens/description ?description) ?entry]]
+               db #"(?ms)^(d20) Lens d20 Lens\n((?:\d[^\n]+\n)+)(.*?)^Aliens •207"
+               #"(\d+) (\w+)" running-head #"(?ms)^([A-Z]\w+)\n(.*?)(?=^[A-Z]\w+$|\z)" prose)))
 
 (comment
   (alien-lenses db))
@@ -2487,7 +2664,8 @@
 
 (defn factions-rules
   {:query/book :stars-without-number :query/chapter :factions
-   :query/pages [211 229] :query/kind :rules}
+   :query/pages [211 229] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(FACTIONS\n.*?)^GAME MASTER RESOURCES$" 211
                  (str "FACTIONS|Using Factions in Your Game|Factions, Assets, and Turns|Defining a Faction|"
@@ -2503,9 +2681,10 @@
 
 (defn faction-ratings
   {:query/book :stars-without-number :query/chapter :factions
-   :query/pages [217 217] :query/kind :table}
+   :query/pages [217 217] :query/kind :table
+   :resource/kind :table :table/kind :lookup :resource/entity :faction}
   [db]
-  (stat-table db "Rating XP Cost Hit Point Value"
+  (stat-table db :lookup ["Rating" "XP Cost" "Hit Point Value"]
               #"(?m)^(\d+) (\S+) (\d+)\h*$"
               [:faction/rating :faction/xp-cost :faction/hit-point-value]))
 
@@ -2515,32 +2694,35 @@
 (defn faction-assets
   "All three asset categories. Keep unpriced and exceptional assets."
   {:query/book :stars-without-number :query/chapter :factions
-   :query/pages [219 223] :query/kind :table}
+   :query/pages [219 223] :query/kind :table
+   :resource/kind :table :table/kind :reference :resource/entity :asset}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?group ?row ?value
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-seq ?group ?text) [[_ ?category ?level ?body]]]
-         [(parse-long ?level) ?rating]
-         [(re-seq ?row ?body) [[_ ?name ?health ?price ?tech ?type ?attack ?counter ?note]]]
-         [(?value ?health) ?hp]
-         [(?value ?price) ?cost]
-         [(parse-long ?tech) ?tl]
-         [(clojure.string/trim ?note) ?code]
-         [(hash-map :asset/category ?category :asset/rating ?rating :asset/name ?name
-                    :asset/hp ?hp :asset/cost ?cost :asset/tl ?tl :asset/type ?type
-                    :asset/attack ?attack :asset/counter ?counter :asset/note ?code) ?entry]]
-       db #"(?m)^(Cunning|Force|Wealth) (\d)\n((?:.+ [\d*-]+ [\d*]+ \d .+\n)+)"
-       #"(?m)^(.+?) ([\d*-]+) ([\d*]+) (\d) (Special Forces|Logistics Facility|Special|Facility|Starship|Spaceship|Military Unit|Tactic|Vehicle|Extended Theater) (.+?) (None|Special|\dd\d+(?:[+-]\d)?(?: damage\.?)?(?: \*)?)([ ASP,-]*)$"
-       cell-value))
+  (table :reference ["Asset" "HP" "Cost" "TL" "Type" "Attack" "Counter" "Note"]
+    (d/q '[:find (distinct ?entry) .
+           :in $ ?group ?row ?value
+           :where
+           [_ :PDFTextStripper/getText ?text]
+           [(re-seq ?group ?text) [[_ ?category ?level ?body]]]
+           [(parse-long ?level) ?rating]
+           [(re-seq ?row ?body) [[_ ?name ?health ?price ?tech ?type ?attack ?counter ?note]]]
+           [(?value ?health) ?hp]
+           [(?value ?price) ?cost]
+           [(parse-long ?tech) ?tl]
+           [(clojure.string/trim ?note) ?code]
+           [(hash-map :asset/category ?category :asset/rating ?rating :asset/name ?name
+                      :asset/hp ?hp :asset/cost ?cost :asset/tl ?tl :asset/type ?type
+                      :asset/attack ?attack :asset/counter ?counter :asset/note ?code) ?entry]]
+         db #"(?m)^(Cunning|Force|Wealth) (\d)\n((?:.+ [\d*-]+ [\d*]+ \d .+\n)+)"
+         #"(?m)^(.+?) ([\d*-]+) ([\d*]+) (\d) (Special Forces|Logistics Facility|Special|Facility|Starship|Spaceship|Military Unit|Tactic|Vehicle|Extended Theater) (.+?) (None|Special|\dd\d+(?:[+-]\d)?(?: damage\.?)?(?: \*)?)([ ASP,-]*)$"
+         cell-value)))
 
 (comment
   (faction-assets db))
 
 (defn faction-tags
   {:query/book :stars-without-number :query/chapter :factions
-   :query/pages [224 225] :query/kind :entities}
+   :query/pages [224 225] :query/kind :entities
+   :resource/kind :collection :resource/entity :faction-tag}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?scope ?header ?tag ?clean
@@ -2561,7 +2743,8 @@
 
 (defn example-factions
   {:query/book :stars-without-number :query/chapter :factions
-   :query/pages [227 227] :query/kind :entities}
+   :query/pages [227 227] :query/kind :entities
+   :resource/kind :collection :resource/entity :faction}
   [db]
   (d/q '[:find (distinct ?entry) .
          :in $ ?scope ?faction ?clean
@@ -2588,7 +2771,8 @@
 
 (defn game-master-resources-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
-   :query/pages [231 247] :query/kind :rules}
+   :query/pages [231 247] :query/kind :rules
+   :resource/kind :sections}
   [db]
   (chapter-rules db #"(?ms)^(GAME MASTER RESOURCES\n.*?)^Na\nm\ne\nXP$" 231
                  (str "GAME MASTER RESOURCES|Your Game and Your Group|Common Game Master Complications|Death|"
@@ -2605,27 +2789,36 @@
 (defn name-generators
   "Each name row spans four percentiles. Each place spans two."
   {:query/book :stars-without-number :query/chapter :game-master-resources
-   :query/pages [239 243] :query/kind :table}
+   :query/pages [239 243] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?scope ?group ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-find ?scope ?text) [_ ?body]]
-         [(re-seq ?group ?body) [[_ ?letters ?rows]]]
-         [(clojure.string/replace ?letters "\n" "") ?language]
-         [(re-seq ?row ?rows) [[_ ?faces ?male ?female ?surname ?low ?a ?high ?b]]]
-         (or-join [?language ?faces ?male ?female ?surname ?low ?a ?high ?b ?entry]
-           (and [(com.shc.stars-without-numbers.chapters/attribute-score-range ?faces) [?roll ...]]
-                [(hash-map :name/language ?language :table/die "d100" :table/roll ?roll
-                           :name/male ?male :name/female ?female :name/surname ?surname) ?entry])
-           (and [(hash-map ?low ?a ?high ?b) [[?range ?place]]]
-                [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
-                [(hash-map :name/language ?language :table/die "d100" :table/roll ?roll
-                           :name/place ?place) ?entry]))]
-       db #"(?ms)^Name Generators •239\h*\n(.*?)^244•"
-       #"(?m)^((?:[a-zA-Z]\n)+)((?:\d.+\n)+)"
-       #"(?m)^([\d-]+) (\S+) (\S+) (\S+) ([\d-]+) (\S+) ([\d-]+) (\S+)$"))
+  (into #{}
+        (map (fn [[die language title rows]]
+               (assoc (dice-table title [die rows]) :name/language language
+                      :table/columns (if (= title "Place")
+                                       [die "Place"]
+                                       [die "Male" "Female" "Surname"]))))
+        (d/q '[:find ?die ?language ?title (distinct ?entry)
+               :in $ ?die ?scope ?group ?row
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-find ?scope ?text) [_ ?body]]
+               [(re-seq ?group ?body) [[_ ?letters ?rows]]]
+               [(clojure.string/replace ?letters "\n" "") ?language]
+               [(re-seq ?row ?rows) [[_ ?faces ?male ?female ?surname ?low ?a ?high ?b]]]
+               (or-join [?die ?language ?faces ?male ?female ?surname ?low ?a ?high ?b ?title ?entry]
+                 (and [(identity "Male Female Surname") ?title]
+                      [(com.shc.stars-without-numbers.chapters/attribute-score-range ?faces) [?roll ...]]
+                      [(hash-map :name/language ?language :table/name ?title :table/die ?die :table/roll ?roll
+                                 :name/male ?male :name/female ?female :name/surname ?surname) ?entry])
+                 (and [(identity "Place") ?title]
+                      [(hash-map ?low ?a ?high ?b) [[?range ?place]]]
+                      [(com.shc.stars-without-numbers.chapters/attribute-score-range ?range) [?roll ...]]
+                      [(hash-map :name/language ?language :table/name ?title :table/die ?die :table/roll ?roll
+                                 :name/place ?place) ?entry]))]
+             db "d100" #"(?ms)^Name Generators •239\h*\n(.*?)^244•"
+             #"(?m)^((?:[a-zA-Z]\n)+)((?:\d.+\n)+)"
+             #"(?m)^([\d-]+) (\S+) (\S+) (\S+) ([\d-]+) (\S+) ([\d-]+) (\S+)$")))
 
 (comment
   (name-generators db))
@@ -2633,34 +2826,78 @@
 (defn one-roll-tables
   "All six dice per NPC, patron, urban encounter and wilderness encounter."
   {:query/book :stars-without-number :query/chapter :game-master-resources
-   :query/pages [244 247] :query/kind :table}
+   :query/pages [244 247] :query/kind :table
+   :resource/kind :table :table/kind :dice}
   [db]
-  (d/q '[:find (distinct ?entry) .
-         :in $ ?pages ?tables ?row
-         :where
-         [_ :PDFTextStripper/getText ?text]
-         [(re-seq ?pages ?text) [[_ ?group ?body]]]
-         [(re-seq ?tables ?body) [[_ ?die ?name ?rows]]]
-         [(re-seq ?row ?rows) [[_ ?digits ?result]]]
-         [(parse-long ?digits) ?roll]
-         [(hash-map :table/group ?group :table/name ?name :table/die ?die
-                    :table/roll ?roll :table/result ?result) ?entry]]
-       db #"(?ms)^(One-Roll [^\n•]+?)\n(.*?)(?=^One-Roll [^\n]+?$|^246•|^Na$)"
-       #"(?m)^(d\d+) (.+)\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$"))
+  (into #{}
+        (map (fn [[die group title rows]]
+               (assoc (dice-table title [die rows]) :table/group group)))
+        (d/q '[:find ?die ?group ?name (distinct ?entry)
+               :in $ ?pages ?tables ?row
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-seq ?pages ?text) [[_ ?group ?body]]]
+               [(re-seq ?tables ?body) [[_ ?die ?name ?rows]]]
+               [(re-seq ?row ?rows) [[_ ?digits ?result]]]
+               [(parse-long ?digits) ?roll]
+               [(hash-map :table/group ?group :table/name ?name :table/die ?die
+                          :table/roll ?roll :table/result ?result) ?entry]]
+             db #"(?ms)^(One-Roll [^\n•]+?)\n(.*?)(?=^One-Roll [^\n]+?$|^246•|^Na$)"
+             #"(?m)^(d\d+) (.+)\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$")))
 
 (comment
   (one-roll-tables db))
 
+(defn query-tables
+  "List table parents from a tagged result, retaining the context of nested dice.
+   Pass the query symbol and its already evaluated result. No database reads."
+  [query result]
+  (let [items (if (map? result) [result] result)]
+    (for [item items
+          parent (if (= :table (:resource/kind item))
+                   [item]
+                   (for [field [:background/growth :background/learning]
+                         :let [embedded (field item)]
+                         :when embedded]
+                     (assoc embedded :background/name (:background/name item))))
+          table (cons parent
+                      (for [row (:table/rows parent)
+                            child (:table/tables row)]
+                        (assoc child :table/parent {:table/name (:table/name parent)
+                                                   :table/roll (:table/roll row)})))]
+      (assoc table :table/query query))))
+
+(comment
+  (query-tables 'background-details (background-details db))
+  (query-tables 'conflict-table (conflict-table db)))
+
+(defn tables
+  "Run table producers matching the supplied metadata. :table/kind accepts
+   a keyword or set of keywords. :schema/index selects a zero-based PDF page."
+  ([db] (tables db {}))
+  ([db {kind :table/kind index :schema/index :as criteria}]
+   (let [kinds (cond (nil? kind) #{:dice :lookup :reference}
+                     (set? kind) kind
+                     :else #{kind})]
+     (vec
+      (for [v (query-vars (dissoc criteria :table/kind :schema/index))
+            :let [{:keys [name query/pages table/kind query/embedded-tables]} (meta v)]
+            :when (and (kinds (or kind embedded-tables))
+                       (or (nil? index) (<= (first pages) (- index 3) (last pages))))
+            table (query-tables name (v db))]
+        table)))))
+
+(comment
+  (tables db)
+  (tables db {:table/kind :dice})
+  (tables db {:table/kind #{:lookup :reference}})
+  (tables db {:query/chapter :character-creation :table/kind :lookup}))
+
 (defn page-tables
-  "Run authored table queries whose printed ranges include this PDF index.
-   A multi-page table keeps all of its rows."
+  "Return independent and embedded tables for query ranges covering PDF index n."
   [db n]
   (when (page db n)
-    (into []
-          (for [v (query-vars {:query/kind :table})
-                :let [{:keys [name query/pages]} (meta v)]
-                :when (<= (first pages) (- n 3) (last pages))]
-            {:table/query name :table/rows (v db)}))))
+    (tables db {:schema/index n})))
 
 (comment
   (page-tables db 9))
@@ -2670,6 +2907,7 @@
   [db]
   (let [details (into {} (map (juxt :background/name identity)) (background-details db))]
     (->> (background-table db)
+         :table/rows
          (sort-by :table/roll)
          (mapv (fn [{:background/keys [name description] :as entry}]
                  (merge entry {:background/blurb description} (details name)))))))

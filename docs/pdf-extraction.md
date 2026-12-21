@@ -65,9 +65,56 @@ so the same code can list functions or run them against a single snapshot.
 Filters match exact metadata values. The book key is
 `:query/book :stars-without-number`. Each var has a `:query/chapter`,
 inclusive printed page bounds in `:query/pages`, and a `:query/kind` of
-`:rules`, `:table`, or `:entities`. Queries for the older section schema
-are untagged and excluded from discovery.
+`:rules`, `:table`, or `:entities`. Use `:resource/kind` for the structure
+(`:table`, `:collection`, `:sections`, `:sequence` or `:rule`) and
+`:resource/entity` for the subject when a query has one.
 
+## Find tables
+
+`query-vars` inspects metadata without running the queries. A query can
+produce several table parents. Background details is a collection that
+also contains Growth and Learning dice tables.
+
+```clojure
+(mapv (comp :name meta) (ch/query-vars {:table/kind :dice}))
+(mapv (comp :name meta) (ch/query-vars {:query/embedded-tables :dice}))
+(mapv (comp :name meta) (ch/query-vars {:resource/entity :skill}))
+
+;; Use an open connection.
+(let [snapshot (d/db conn)]
+  (ch/tables snapshot {:table/kind :dice})
+  (ch/tables snapshot {:table/kind #{:lookup :reference}})
+  (ch/tables snapshot {:query/chapter :systems :table/kind :lookup})
+  (frequencies (map :table/kind (ch/tables snapshot))))
+;; => {:dice 187, :lookup 16, :reference 25}
+```
+
+`tables` selects producers before executing them and includes nested tables.
+Use `query-tables` to enumerate a result you already have without running
+the query again. Both functions retain the query symbol in `:table/query`.
+A linked child carries `:table/parent` with the originating table and roll.
+Growth and Learning tables carry `:background/name` in the listing.
+`page-tables` takes a zero-based PDF index and selects whole query ranges.
+An individual row can therefore come from a neighboring page.
+
+## Reading results
+
+- Read a single table through `:table/rows`. For example,
+  `(:table/rows (ch/armor-items snapshot))` gives the armor records.
+  Every parent has `:resource/kind :table`, a `:table/kind` of `:lookup`,
+  `:reference` or `:dice`, a display name in `:table/name` and ordered
+  header labels in `:table/columns`. Some labels include units. The stat
+  queries also expose `:table/fields` for the extracted fields. An unlabeled
+  field can exist in the data, as with the cyberware effect.
+- `:table/notes` holds extracted footnotes and selected explanations
+  of units or symbols. Some labels come from edition-specific match
+  patterns. An absent note does not guarantee the book has no related rules.
+- `general-equipment`, `hacking-modifiers` and `npcs` now return sets
+  of tables. `name-generators` separates personal names and places per
+  language. Read the base difficulty of a spike drill from
+  `:spike-drill/base-difficulty` and the eight adjustments from `:table/rows`.
+- `character-creation-steps` and `timeline` return ordered vectors. The
+  timeline preserves the source order of events in the same year.
 - Sort rules by `(juxt :section/page :section/index)`. Each section has a
   `:section/title` and an ordered vector of `:section/paragraphs`. Later
   chapters keep page continuations on their printed page. Some sections
@@ -75,10 +122,15 @@ are untagged and excluded from discovery.
 - `skills` and `psychic-skills` return `:character-creation/skill-list` and
   `:character-creation/psychic-skills` respectively. Each contains a set of
   maps with `:skill/name` and `:skill/description`.
-- Dice outcomes carry `:table/die` and integer `:table/roll`. Group by table
-  and parent before selecting a roll. The spike drill mishap ranges on
-  printed page 111 both include 16, so a filter can return two results.
-  Reference tables such as equipment prices have no roll.
+- A dice table has a `:table/die` string and a `:table/rows` set. For example,
+  `(:table/rows (ch/background-table snapshot))` returns the twenty backgrounds.
+  Each row retains `:table/die` and integer `:table/roll`. Keep both outcomes
+  for roll 16 in the spike drill mishap table on printed page 111.
+- Queries covering several tables return a set of table maps, distinguished
+  by fields such as `:table/name`, `:class/style` or `:name/language`.
+  `page-tables` adds `:table/query` to each table. Reference tables have no die.
+- Background Growth and Learning each contain one table. For linked rolls,
+  each d8 row contains two independent d10 tables in `:table/tables`.
 - The extraction targets the bundled Free Edition. PDF text order, page
   headings, and column arrangements are edition-specific. Rule text uses
   PDFTextStripper, with stream tokens for tables that lose column boundaries.

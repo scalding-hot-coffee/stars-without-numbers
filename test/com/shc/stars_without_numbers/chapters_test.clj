@@ -47,7 +47,7 @@
 
         (testing "Character creation"
           (doseq [[key n] {'character-creation-steps 18 'background-details 20
-                           'classes 4 'foci 25 'equipment-packages 10 'quick-focus-table 48}]
+                           'classes 4 'foci 25 'equipment-packages 10 'quick-focus-table 8}]
             (is (= n (count (results key))) (str key)))
           (let [standard (:character-creation/skill-list (results 'skills))
                 psychic (:character-creation/psychic-skills (results 'psychic-skills))]
@@ -56,13 +56,21 @@
             (is (every? #(= #{:skill/name :skill/description} (set (keys %)))
                         (concat standard psychic))))
           (is (= {2 24 0 1} (frequencies (map (comp count :focus/levels) (results 'foci)))))
-          (is (= (set (map :background/name (results 'background-details)))
-                 (set (map :background/name (results 'background-table)))))
+          (let [{:table/keys [die rows] :as table} (results 'background-table)]
+            (is (= "d20" die))
+            (is (set? rows))
+            (is (= (range 1 21) (sort (map :table/roll rows))))
+            (is (every? #(= die (:table/die %)) rows))
+            (is (= (set (map :background/name (results 'background-details)))
+                   (set (map :background/name rows))))
+            (is (some #{(assoc table :table/query 'background-table)}
+                      (ch/page-tables snapshot 12))))
           (doseq [bg (results 'background-details)
                   table ((juxt :background/learning :background/growth) bg)]
-            (is (every? (fn [[roll row]] (and (= roll (:table/roll row))
-                                               (= (:table/die table) (:table/die row))))
-                        (:table/rolls table)))))
+            (is (set? (:table/rows table)))
+            (is (every? #(= (:table/die table) (:table/die %)) (:table/rows table)))
+            (is (= (range 1 (inc (parse-long (subs (:table/die table) 1))))
+                   (sort (map :table/roll (:table/rows table)))))))
 
         (testing "Psionics and repeated headings"
           (is (= 6 (count (results 'disciplines)) (count (results 'core-techniques))))
@@ -73,33 +81,104 @@
           (let [strain (first (filter #(= "System Strain" (:section/title %)) (results 'psionics-rules)))]
             (is (= 32 (:section/page strain)))
             (is (str/starts-with? (first (:section/paragraphs strain)) "Many curative")))
-          (is (= #{6 8 10 12 "14+"} (set (map :skill-check/difficulty (results 'skill-check-difficulties))))))
+          (is (= #{6 8 10 12 "14+"} (set (map :skill-check/difficulty (:table/rows (results 'skill-check-difficulties)))))))
 
         (testing "Game resources and dice"
+          (is (= 100 (count (results 'world-tags))))
+          (is (= (range 1 19) (map :summary-of-character-creation/step (results 'character-creation-steps))))
+          (is (= 2 (count (filter #(= 2665 (:event/year %)) (results 'timeline)))))
+          (is (vector? (results 'timeline)))
+          (is (= {:dice 26 :lookup 15 :reference 19}
+                 (frequencies (map (comp :table/kind meta) (ch/query-vars {:query/kind :table})))))
+          (is (= #{'skills 'psychic-skills}
+                 (set (map (comp :name meta)
+                           (ch/query-vars {:resource/kind :collection :resource/entity :skill})))))
+          (let [tables (for [v queries
+                             :let [n (:name (meta v))]
+                             t (ch/query-tables n (results n))]
+                         t)]
+            (is (= {:dice 187 :lookup 16 :reference 25} (frequencies (map :table/kind tables))))
+            (is (= 40 (count (filter :background/name tables))))
+            (is (= 48 (count (filter :table/parent tables)))))
+          (doseq [v queries
+                  :let [{:keys [name table/kind query/embedded-tables]} (meta v)]
+                  :when (or kind embedded-tables)
+                  :let [tables (ch/query-tables name (results name))]]
+            (is (seq tables) (str name))
+            (doseq [t tables]
+              (is (= :table (:resource/kind t)) (str name))
+              (is (= (or kind embedded-tables) (:table/kind t)) (str name))
+              (is (= (= :dice (:table/kind t)) (some? (:table/die t))) (str name))
+              (is (and (string? (:table/name t)) (seq (:table/name t))
+                       (vector? (:table/columns t)) (seq (:table/columns t))
+                       (every? string? (:table/columns t)) (seq (:table/rows t))) (str name))))
+          (is (= #{"Hacking Circumstances" "Types of Systems" "Common Hacking Actions"}
+                 (set (map :table/name
+                           (ch/tables snapshot {:table/kind #{:lookup :reference}
+                                                :query/chapter :systems :schema/index 58})))))
           (doseq [[key n] {'general-equipment 61 'armor-items 18 'hulls 12 'ship-weapons 19
-                           'world-tags 100 'adventure-seeds 100 'faction-assets 75
-                           'alien-lenses 20 'name-generators 2000 'one-roll-tables 240}]
-            (is (= n (count (results key))) (str key)))
-          (is (= (results 'world-tag-index)
+                           'faction-assets 75 'npcs 19 'hacking-modifiers 8}]
+            (is (= n (count (mapcat :table/rows (ch/query-tables key (results key))))) (str key)))
+          (is (= {"General NPC Type" 5 "Specific Examples" 14}
+                 (into {} (for [t (results 'npcs)] [(:table/name t) (count (:table/rows t))]))))
+          (is (= #{"Hacking Circumstances" "Types of Systems"} (set (map :table/name (results 'hacking-modifiers)))))
+          (let [drugs (first (filter #(= "Pharmaceuticals" (:table/name %)) (results 'general-equipment)))]
+            (is (= ["Pharmaceuticals" "Cost/Dose" "Enc." "TL"] (:table/columns drugs)))
+            (is (= 9 (count (:table/rows drugs)))))
+          (is (= ["Employee" "Wage/day"] (:table/columns (results 'employee-wages))))
+          (is (= 7 (:spike-drill/base-difficulty (results 'spike-drill-modifiers))))
+          (is (= 8 (count (:table/rows (results 'spike-drill-modifiers)))))
+          (is (some #(str/includes? % "burst mode") (:table/notes (results 'ranged-weapons))))
+          (is (some #(str/includes? % "suppress") (:table/notes (results 'heavy-weapons))))
+          (is (= 2 (count (:table/notes (results 'ship-fittings)))))
+          (is (= 1 (count (:table/notes (results 'employee-wages)))))
+          (is (every? #(= 2 (count (:table/notes %))) (results 'general-equipment)))
+          (is (= 2 (count (:table/notes (results 'ship-defenses)))))
+          (is (= "Hybrid of two or more types"
+                 (some #(when (and (= "Alien Body Traits" (:table/name %)) (= 6 (:table/roll %)))
+                          (:table/result %))
+                       (mapcat :table/rows (results 'creature-tables)))))
+          (is (= (:table/rows (results 'world-tag-index))
                  (set (map #(select-keys % [:world-tag/name :table/roll :table/die]) (results 'world-tags)))))
-          (doseq [[language rows] (group-by :name/language (results 'name-generators))]
-            (is (= (zipmap (range 1 101) (repeat 2)) (frequencies (map :table/roll rows))) language))
-          (is (= 2 (count (filter #(= 16 (:table/roll %)) (results 'spike-drill-mishaps)))))
-          (doseq [key '[background-table class-and-style-table background-skills-table
-                        psychic-skill-table bonus-skill-table torching-table ship-crises
-                        world-tag-index reaction-table adventure-seeds alien-lenses
-                        spike-drill-mishaps world-generation-tables creature-tables
-                        one-roll-tables quick-focus-table problem-tables people-tables
-                        place-tables other-world-tables beast-body-table poison-table
-                        system-points-of-interest hazard-table conflict-table]
-                  [[die] rows] (group-by (if (= key 'quick-focus-table)
-                                               (juxt :table/die :class/style)
-                                               (juxt :table/die :table/name))
-                                             (results key))
-                  :let [[_ count-str sides] (re-matches #"(\d*)d(\d+)" die)
-                        dice (or (when (seq count-str) (parse-long count-str)) 1)]]
-            (is (= (set (range dice (inc (* dice (parse-long sides)))))
-                   (set (map :table/roll rows))) (str key " " die)))
-          (doseq [key '[system-points-of-interest hazard-table conflict-table]]
-            (is (every? #(= 20 (count (:table/rolls %))) (results key)) (str key)))))
+          (is (= 100 (count (:table/rows (results 'adventure-seeds)))))
+          (is (= 20 (count (:table/rows (results 'alien-lenses)))))
+          (is (= 20 (count (results 'name-generators))))
+          (doseq [{:keys [name/language table/rows]} (results 'name-generators)]
+            (is (= (zipmap (range 1 101) (repeat 1)) (frequencies (map :table/roll rows))) language))
+          (is (= 240 (count (mapcat :table/rows (results 'one-roll-tables)))))
+          (is (= 2 (count (filter #(= 16 (:table/roll %)) (:table/rows (results 'spike-drill-mishaps))))))
+          (is (= (results 'quick-focus-table)
+                 (set (for [table (ch/page-tables snapshot 30)
+                            :when (= 'quick-focus-table (:table/query table))]
+                        (dissoc table :table/query)))))
+          (let [single '[background-table class-and-style-table background-skills-table
+                         psychic-skill-table bonus-skill-table torching-table ship-crises
+                         world-tag-index reaction-table adventure-seeds alien-lenses
+                         spike-drill-mishaps poison-table system-points-of-interest hazard-table conflict-table]
+                multiple '[world-generation-tables creature-tables one-roll-tables quick-focus-table
+                           problem-tables people-tables place-tables other-world-tables beast-body-table
+                           name-generators]]
+            (doseq [key single] (is (map? (results key)) (str key)))
+            (doseq [key multiple] (is (set? (results key)) (str key)))
+            (doseq [key (concat single multiple)
+                    :let [result (results key)]
+                    {:table/keys [die rows] :as table} (if (map? result) [result] result)
+                    :let [[_ count-str sides] (re-matches #"(\d*)d(\d+)" die)
+                          dice (or (when (seq count-str) (parse-long count-str)) 1)]]
+              (is (set? rows) (str key))
+              (let [identity-keys (filter #(contains? table %)
+                                          [:table/die :table/group :class/name :class/style :name/language])]
+                (is (every? #(= (select-keys table identity-keys) (select-keys % identity-keys))
+                            rows) (str key)))
+              (is (every? #(= die (:table/die %)) rows) (str key))
+              (is (= (set (range dice (inc (* dice (parse-long sides)))))
+                     (set (map :table/roll rows))) (str key " " die))))
+          (doseq [key '[system-points-of-interest hazard-table conflict-table]
+                  row (:table/rows (results key))]
+            (is (= 2 (count (:table/tables row))))
+            (doseq [{:table/keys [die rows]} (:table/tables row)]
+              (is (= "d10" die))
+              (is (set? rows))
+              (is (= (range 1 11) (sort (map :table/roll rows))))
+              (is (every? #(= die (:table/die %)) rows))))))
       (finally (d/close conn)))))
