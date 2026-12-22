@@ -2,8 +2,11 @@
 
 ## Authoring queries
 
-- Keep one public function per book subsection in `chapters.clj`. Each discoverable query takes `[db]`. Tag its var with `:query/book`, `:query/chapter`, `:query/kind` and inclusive printed `:query/pages` where available. Navigation helpers take zero-based PDF indexes.
+- Keep one public function per book subsection in its defining `chapters.<chapter>` namespace. Each discoverable query takes `[db]`. Tag its var with `:query/book`, `:query/chapter`, `:query/kind` and inclusive printed `:query/pages` where available. Navigation helpers take zero-based PDF indexes.
 - Keep the connection and db setup in a top-level `comment` and a runnable invocation immediately below each query. Use `query-vars` to discover queries.
+- Keep book discovery, navigation and existing call aliases in `chapters.clj`. Require each new chapter there and add it to `chapter-namespaces`. New subsection functions are discovered automatically. Keep common PDF and table helpers in `chapters.shared`. Avoid dependencies between chapters when their results can be joined by reference.
+- Use `(ch/query-symbols {})` for qualified names carrying Var metadata and `(ch/query-vars {})` for callable Vars. Both take the same metadata filters. Test uniqueness, symbol resolution and unchanged output after moving code. Keep short resource query names unique throughout the book.
+- When prose and a table use different headings, preserve both and scope corrections to that subsection. Check a one-to-many heading such as Drive upgrades against each original catalog row.
 - Write the joins, filtering, grouping and extraction in visible Datalevin Datalog. Different books can require different queries for equivalent entities. Keep their namespaced fields compatible. Derive names and labels from the source when possible.
 - Aim for one substantial `d/q` per subsection. Keep joins, branching, aggregation and record construction together. Use `or-join` and nested `q` where appropriate. Share a query literal when multiple sections need the same relation. Existing subsection results may supply inputs when that avoids duplicating PDF extraction.
 - Keep Clojure around the query limited to inputs, validation, resource wrapping and small reusable transformations. Avoid filtering broad query results afterward or precomputing the answers in lookup maps or callbacks. When refactoring, compare complete results and exercise exceptions such as partially recognized choices.
@@ -30,16 +33,19 @@
 
 ## Design for querying the extracted resources
 
-The long-term goal is to discover query vars by namespace and metadata, run them against a single Datalevin snapshot, then transact their results back into the same database. Character generators and other tools should be able to query the resulting resources, relationships and rules directly in Datalog. This ingestion step is planned. Refine the chapter queries first.
+Use `db/transact-resources!` with the rulebook connection for combined development. Only derived entities carry `:swn/derived true`. Keep those numeric IDs out of character state. Verify all chapter results remain identical with and without the derived graph. For separate, versioned editions use `db/build-resources!` and `db/connect-resources`. Never target a published edition for in-place updates. Sheet keys belong to the PDF presentation layer in `sheet.clj`. Keep the book and generated sheets local.
 
+- A named entity defines `:db/ident` once. Add every new scalar or set relationship to `resources/reference-attributes`. Exclude categories, field names, units and ordered vectors. Test that references resolve through real Datalog joins after reopening. Keep printed labels alongside any scoped alias.
+- A field has one meaning and one reference cardinality. Keep checks distinct from damage. Keep operation types distinct from action timing. Qualify IDs by category when names repeat.
+- Update the snapshot format version in the publisher when storage changes without an EDN change. Test replay, replacement, removal and invalid input. Keep publication outside chapter queries.
 - Keep resource extraction read-only. Discovery must exclude navigation helpers and orchestration. Keep each tagged function independently callable with `[db]` and its result usable as EDN outside the REPL.
 - Design each result around the joins a consumer will need. Preserve source identity, meaningful order, units and choices. Use compatible namespaced fields, value types and cardinalities across books. Distinguish a resource's identity from its display name and the query that produced it.
-- Before adding ingestion, check for collisions, mixed attribute types and unresolved references across the full set of results. Keep the PDF source graph distinguishable from derived resources so a subsequent extraction cannot match its own output.
-- When implementing ingestion, test a second run for duplicate entities and stale relationships. Verify representative joins against the transacted database, including a character-creation choice and its governing rule. Keep generated character state separate from reusable rule definitions.
+- Before publishing, check for collisions, mixed attribute types and unresolved references across the full set of results. Keep the PDF source graph distinguishable from derived resources so a subsequent extraction cannot match its own output.
+- When changing ingestion, test a second run for duplicate entities and stale relationships. Verify representative joins against the transacted database, including a character-creation choice and its governing rule. Keep generated character state separate from reusable rule definitions.
 
 ## Writing tool queries
 
-Carry the `chapters.clj` pattern into character generators and other tools. Give each distinct question a named function with its Datalog visible in the body. For example, a character generator could ask which skills a character may choose for a particular background roll. Join the stored character, outcome, option and rule data in the query.
+Carry the chapter query pattern into character generators and other tools. Give each distinct question a named function with its Datalog visible in the body. For example, a character generator could ask which skills a character may choose for a particular background roll. Join the stored character, outcome, option and rule data in the query.
 
 - Use metadata to discover related queries by namespace and purpose. Keep tool queries outside the chapter ingestion selection. A read for the UI should never become a resource transaction simply because it has metadata.
 - Take the database snapshot first and pass only the inputs the question needs. Keep signatures consistent within each discoverable group. Include REPL setup at the top and an example invocation below each function.

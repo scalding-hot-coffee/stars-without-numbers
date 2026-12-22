@@ -3,8 +3,43 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [com.shc.stars-without-numbers.chapters :as ch]
+            [com.shc.stars-without-numbers.resources :as resources]
+            [com.shc.stars-without-numbers.chapters.character-creation :as character]
             [com.shc.stars-without-numbers.db :as db]
             [datalevin.core :as d]))
+
+(defn- temp-dir []
+  (.toFile (java.nio.file.Files/createTempDirectory
+            "swn-test-" (make-array java.nio.file.attribute.FileAttribute 0))))
+
+(defn- delete-temp! [dir]
+  (doseq [f (reverse (file-seq dir))]
+    (clojure.java.io/delete-file f)))
+
+(deftest resource-editions
+  (let [dir (temp-dir)
+        initial [{:resource/query 'one :db/ident :example/a :example/value 1}
+                 {:resource/query 'two :table/action :example/a}]
+        updated [{:resource/query 'one :db/ident :example/b :example/value 2}]]
+    (try
+      (is (thrown? clojure.lang.ExceptionInfo (db/connect-resources dir)))
+      (let [first-edition (db/publish-resources! dir initial)
+            old (db/connect-resources dir)]
+        (try
+          (is (= first-edition (db/publish-resources! dir initial)))
+          (is (thrown? clojure.lang.ExceptionInfo (db/publish-resources! dir [(second initial)])))
+          (is (= first-edition (db/publish-resources! dir initial)))
+          (is (not= first-edition (db/publish-resources! dir updated)))
+          (is (= 2 (count (d/datoms (d/db old) :ave :resource/query))))
+          (let [new (db/connect-resources dir)]
+            (try
+              (is (= #{[:example/b 2]}
+                     (d/q '[:find ?id ?value :where
+                            [?e :db/ident ?id] [?e :example/value ?value]] (d/db new))))
+              (is (empty? (d/datoms (d/db new) :ave :table/action)))
+              (finally (d/close new))))
+          (finally (d/close old))))
+      (finally (delete-temp! dir)))))
 
 (deftest rulebook-queries
   ;; Use a populated rulebook directory when supplied. The normal loader
@@ -15,7 +50,7 @@
             queries (ch/query-vars {})
             results (into {} (for [v queries] [(:name (meta v)) (v snapshot)]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 140 (count results)))
+          (is (= 189 (count results)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
@@ -197,7 +232,7 @@
         (testing "A valid skill cannot hide an unknown alternative"
           (let [focus {:db/ident :focus/test
                        :focus/levels {1 "Gain Shoot or Unknown as a bonus skill."}}]
-            (with-redefs [ch/foci (constantly {:collection/items #{focus}})]
+            (with-redefs [character/foci (constantly {:collection/items #{focus}})]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unrecognized focus bonus"
                                     (ch/focus-skill-bonuses snapshot))))))
 
@@ -591,7 +626,7 @@
             (is (some #(and (= "N/A" (:npc/attack %)) (zero? (:attack/count %))) (items 'robot-combat)))
             (is (= 4 (apply max (map :attack/count (items 'beast-combat)))))
             (is (= 5 (count (filter :attack/special? assets))))
-            (is (= 37 (count (filter :attack/dice assets))))
+            (is (= 37 (count (filter :damage/dice assets))))
             (is (= 33 (count (remove :asset/can-attack? assets))))))
         (testing "Sector, advancement and trade parameters"
           (is (= [8 10 "1d10" 20] ((juxt :sector/columns :sector/rows :sector/stars-dice :sector/stars-bonus)
@@ -601,6 +636,150 @@
           (is (= ["2d6" "2d6+1" 1000 -1]
                  ((juxt :trade/purchase-dice :trade/sale-dice :trade/expensive-multiplier
                         :trade/bargaining-risk-modifier) (results 'quick-trade-rules)))))
+
+        (testing "Discover the defining Vars once and retain metadata on qualified symbols"
+          (let [symbols (ch/query-symbols {})]
+            (is (= 12 (count (set (map namespace symbols)))))
+            (is (= (count queries) (count (set symbols)) (count results)))
+            (is (= queries (map resolve symbols)))
+            (is (= (map meta queries) (map meta symbols)))
+            (is (every? #(= (namespace %) (str "com.shc.stars-without-numbers.chapters."
+                                              (name (:query/chapter (meta %))))) symbols))
+            (is (= ['com.shc.stars-without-numbers.chapters.starships/ship-combat-actions]
+                   (ch/query-symbols {:query/chapter :starships :resource/entity :ship-action})))
+            (is (= (results 'background-table) (ch/background-table snapshot)))))
+        (testing "Catalog effects preserve rows even when headings differ or cover several items"
+          (doseq [[catalog effects field text] '[[cyberware cyberware-effects :cyberware/name :cyberware/description]
+                                                 [drone-fittings drone-fitting-effects :drone-fitting/name :drone-fitting/description]
+                                                 [ship-fittings ship-fitting-effects :ship-fitting/name :ship-fitting/description]]
+                  :let [rows (:table/rows (results catalog))
+                        items (:collection/items (results effects))]]
+            (testing (str catalog)
+              (is (= (count rows) (count items) (count (set (map field items)))))
+              (is (= (set rows) (set (map #(select-keys % (keys (first rows))) items))))
+              (is (every? #(not (str/blank? (text %))) items))))
+          (let [by-id (fn [query] (into {} (map (juxt :db/ident identity)) (:collection/items (results query))))
+                implants (by-id 'cyberware-effects)
+                fittings (by-id 'drone-fitting-effects)
+                ships (:collection/items (results 'ship-fitting-effects))]
+            (is (= "Holoskin Emitter" (:cyberware/heading (implants :cyberware/holoskin-emitters))))
+            (is (= "Immunofiltration Systems" (:cyberware/heading (implants :cyberware/immunofiltration-system))))
+            (is (not (str/includes? (:cyberware/description (implants :cyberware/body-sculpting)) "Cost Strain")))
+            (is (= [2 1] ((juxt :strain/per-reroll :reroll/maximum) (implants :cyberware/twitchlock-actuators))))
+            (is (= :action/move (:drone/command-action (implants :cyberware/drone-control-link))))
+            (is (= :action/main (:drone/action (results 'drone-combat-rules))))
+            (is (contains? fittings (:mount/requires (fittings :drone-fitting/weapon-fitting))))
+            (is (= #{2 3 4 5 6} (set (keep :drive/rating ships))))
+            (is (= 2 (count (filter :bay/ships ships))))))
+        (testing "Combat thresholds, actions and costs"
+          (let [items (fn [q] (:collection/items (results q)))
+                mods (items 'starship-mods)
+                actions (items 'ship-combat-actions)
+                attacks (items 'special-asset-attacks)
+                intervals (items 'poison-intervals)]
+            (is (= [10 "1d10" 5 :save/evasion]
+                   ((juxt :grenade/target-ac :grenade/miss-scatter-meters :grenade/radius-meters :grenade/save)
+                    (results 'grenade-rules))))
+            (is (= [500 5000000] ((juxt first last) (sort (map :range/meters (items 'drone-ranges))))))
+            (is (= {1 2 2 4 6 1} (frequencies (map :mount/slots (items 'vehicle-mounts)))))
+            (is (= [7 6 30] ((juxt :check/base-difficulty :check/automatic-at-or-below :drill/minutes)
+                             (results 'spike-drill-rules))))
+            (is (= 1000 (:repair/credits-per-hp (results 'hull-repair-rules))))
+            (is (= 18 (count (set (map :db/ident mods)))))
+            (is (= {1 9 2 6 3 3} (frequencies (map :mod/minimum-fix mods))))
+            (is (= 18 (count (set (map :db/ident actions)))))
+            (is (= 3 (count (filter :ship-action/exclusive? actions))))
+            (is (= #{[3 -4]}
+                   (d/q '[:find ?total ?penalty
+                          :in [?target ...] [?required ...]
+                          :where
+                          [(get ?target :attack/requires) ?id]
+                          [(get ?required :db/ident) ?id]
+                          [(get ?target :attack/modifier) ?penalty]
+                          [(get ?target :ship-action/command-points) ?a]
+                          [(get ?required :ship-action/command-points) ?b]
+                          [(+ ?a ?b) ?total]]
+                        actions actions)))
+            (is (= (set (map :table/name (:table/tables (results 'world-generation-tables))))
+                   (set (:world/table-order (results 'primary-world-rules)))))
+            (is (= 5000 (:loot/credits-for-second-level (results 'loot-advancement-rules))))
+            (is (= 12 (count (set (map (juxt :table/roll :interval/field) intervals)))))
+            (is (= 1 (count (filter :interval/instant? intervals))))
+            (is (= 9 (:poison/usual-difficulty (results 'creature-poison-rules))))
+            (is (= 9 (count (items 'faction-actions))))
+            (is (= #{:attack/damage :counter/damage} (some :attack/tie (items 'faction-actions))))
+            (is (= (set (map :asset/name (filter :attack/special? (items 'asset-combat))))
+                   (set (map :asset/name attacks))))
+            (is (= 5 (some :attack/gain-credits attacks)))
+            (is (= 2 (:maintenance/consecutive-misses-to-lose (results 'faction-turn-rules))))
+            (is (= [:rounding/up :rounding/down]
+                   ((juxt :conversion/primary-rounding :conversion/secondary-rounding)
+                    (results 'psionic-conversion-rules))))
+            (is (= 50 (:salvage/typical-quick-sale-percent (results 'salvage-rules))))))
+
+        (testing "Catalog links preserve exceptional labels and one-to-many choices"
+          (let [items (fn [k] (:collection/items (results k)))
+                choices (items 'quick-focus-choices)
+                holdings (items 'example-faction-assets)
+                assets (items 'asset-combat)]
+            (is (= 84 (count choices)))
+            (is (= :focus/close-combatant (some #(when (= "Close Combat" (:focus-choice/label %))
+                                                  (:focus-choice/focus %)) choices)))
+            (is (= :skill/perform (some #(when (= "Specialist/Entertain" (:focus-choice/label %))
+                                           (:focus-choice/skill %)) choices)))
+            (is (= 30 (count holdings)))
+            (is (= 75 (count (set (map :db/ident assets)))))
+            (is (= 3 (count (filter #(= "Base of Influence" (:asset/name %)) assets))))
+            (is (some #(= :asset/force-gengineered-slaves (:holding/asset %)) holdings))
+            (is (= 9 (count (items 'pharmaceutical-effects))))
+            (is (= 12 (count (items 'equipment-mods))))
+            (is (= 3 (:mod/maximum-damage-bonus (results 'equipment-mod-limits))))
+            (is (= 9 (count (items 'ship-defense-effects))))
+            (is (= 10 (count (items 'ship-crisis-effects))))
+            (is (= 7 (count (items 'spike-drill-outcomes))))
+            (is (= 2 (count (set (keep #(when (= 16 (:table/roll %)) (:table/action %))
+                                      (:table/rows (results 'spike-drill-mishaps)))))))
+            (is (every? :damage/dice (items 'melee-weapon-effects)))
+            (is (= (set (range 5)) (set (map :skill/level (:table/rows (results 'skill-level-table))))))))
+
+        (testing "The complete game database can be reopened and queried without the PDF"
+          (let [dir (temp-dir)
+                records (mapv #(results (:name (meta %))) queries)]
+            (try
+              (let [edition (db/publish-resources! dir records)]
+                (is (= edition (db/publish-resources! dir records))))
+              (let [game (db/connect-resources dir)]
+                (try
+                  (let [db (d/db game)]
+                    (is (= (count records) (count (d/datoms db :ave :resource/query))))
+                    (is (= 541 (count (d/datoms db :ave :db/ident))))
+                    (is (= 329 (count (d/q '[:find ?row :where
+                                              [?row :table/action ?a] [?a :db/ident _]] db))))
+                    (is (= #{["Sniper" 1] ["Gunslinger" 1] ["Close Combatant" 3]}
+                           (set (d/q '[:find ?name (count ?option)
+                                       :where
+                                       [?b :focus-bonus/skills ?s] [?s :db/ident :skill/shoot]
+                                       [?b :focus-bonus/skills ?option]
+                                       [?b :focus-bonus/focus ?f] [?f :focus/name ?name]] db))))
+                    (is (= #{[:attribute/wisdom] [:attribute/charisma]}
+                           (d/q '[:find ?name :where
+                                  [?e :technique-effect/technique ?t]
+                                  [?t :db/ident :technique/telepathic-assault]
+                                  [?e :technique/save ?save]
+                                  [?save :save/best-modifier-from ?attribute]
+                                  [?attribute :db/ident ?name]] db)))
+                    (is (= #{[2 :attribute/wisdom 18] [2 :attribute/intelligence 18] [2 :attribute/charisma 18]}
+                           (d/q '[:find ?points ?name ?maximum :where
+                                  [?row :table/result "+2 Mental"]
+                                  [?row :table/action ?action]
+                                  [?action :action/points ?points]
+                                  [?action :action/attribute-group ?group]
+                                  [?group :attribute-group/attributes ?attribute]
+                                  [?attribute :db/ident ?name]
+                                  [?action :action/rule ?rule]
+                                  [?rule :growth/maximum ?maximum]] db))))
+                  (finally (d/close game))))
+              (finally (delete-temp! dir)))))
 
         (testing "Game resources and dice"
           (is (= 100 (count (:collection/items (results 'world-tags)))))
@@ -703,3 +882,28 @@
               (is (= (range 1 11) (sort (map :table/roll rows))))
               (is (every? #(= name (:table/name %)) rows))))))
       (finally (d/close conn)))))
+
+(deftest shared-database
+  (let [dir (temp-dir)
+        conn (d/create-conn (.getCanonicalPath dir))
+        defs [{:resource/query 'one :db/ident :example/a :example/value 1}
+              {:resource/query 'two :table/action :example/a}]
+        extract (fn [db] (is (seq (d/datoms db :ave :example/source))) defs)]
+    (try
+      (d/transact! conn [{:example/source "keep" :db/ident :example/source}])
+      (let [before (vec (d/datoms (d/db conn) :eav))]
+        (with-redefs [resources/extract extract]
+          (db/transact-resources! conn)
+          (db/transact-resources! conn)
+          (is (= 2 (count (d/datoms (d/db conn) :ave :resource/query))))
+          (is (= #{[1]} (d/q '[:find ?v :where [?r :table/action ?a] [?a :example/value ?v]]
+                             (d/db conn)))))
+        (with-redefs [resources/extract (constantly [(assoc (first defs) :db/ident :example/source)])]
+          (is (thrown? clojure.lang.ExceptionInfo (db/transact-resources! conn)))
+          (is (= 2 (count (d/datoms (d/db conn) :ave :resource/query)))))
+        (with-redefs [resources/extract (constantly [(first defs)])]
+          (db/transact-resources! (d/db conn) conn)
+          (is (empty? (d/datoms (d/db conn) :ave :table/action))))
+        (db/retract-resources! conn)
+        (is (= before (vec (d/datoms (d/db conn) :eav)))))
+      (finally (d/close conn) (delete-temp! dir)))))

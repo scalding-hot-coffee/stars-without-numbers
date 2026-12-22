@@ -43,7 +43,168 @@ For a new import, pass an unused directory such as
 `(db/connect "data/rulebook-2")`. Changing the PDF does not refresh an existing
 database.
 
+## Work with the source and rules together
+
+From the project root, open the existing rulebook and explicitly refresh
+derived entities when the queries change.
+
+```clojure
+(require '[com.shc.stars-without-numbers.db :as db]
+         '[datalevin.core :as d])
+
+(def conn (db/connect))
+(db/transact-resources! conn)
+(def game (d/db conn))
+
+(d/q '[:find ?name
+       :where
+       [?bonus :focus-bonus/skills ?s]
+       [?s :db/ident :skill/shoot]
+       [?bonus :focus-bonus/focus ?f]
+       [?f :focus/name ?name]] game)
+
+;; Optional cleanup of derived facts, leaving the PDF and schema intact.
+;; (db/retract-resources! conn)
+(d/close conn)
+```
+
+Use one writer. Replacement assigns new numeric entity IDs. Keep permanent
+links out of this disposable database. The two-argument form accepts a PDF
+database value and a clean target connection. Use the standalone publisher
+below to produce a versioned edition instead.
+
+## Fill a character sheet
+
+The unnumbered two-page sheet follows printed page 247. The template uses
+zero-based PDF indices 251 and 252 in the Revised Free Edition. Keep it local.
+
+```clojure
+(require '[com.shc.stars-without-numbers.sheet :as sheet]
+         '[clojure.edn :as edn])
+
+(sheet/write-sheet! "data/blank.pdf" {})
+(sheet/write-sheet! "data/example.pdf" (edn/read-string (slurp "examples/sheet.edn")))
+(map first (concat sheet/front sheet/back))
+```
+
+The sample contains layout test data. Map generated values to these flat
+field keys at the print boundary. Missing fields stay editable. The built-in
+Helvetica font covers Western text. Check long notes in print preview.
+Print landscape at actual size with short-edge duplex.
+
+## Build and query standalone game resources
+
+The source PDF database and the game database have independent connections.
+The game database is a derived snapshot. Keep campaign state elsewhere.
+
+```clojure
+(require '[com.shc.stars-without-numbers.db :as db]
+         '[datalevin.core :as d])
+
+;; Rebuild explicitly from one source database value.
+(let [source (db/connect)]
+  (try
+    (db/build-resources! (d/db source))
+    (finally (d/close source))))
+
+;; After a restart, start here.
+(def conn (db/connect-resources))
+(def game (d/db conn))
+
+(d/q '[:find ?name (count ?option)
+       :where
+       [?bonus :focus-bonus/skills ?shoot]
+       [?shoot :db/ident :skill/shoot]
+       [?bonus :focus-bonus/skills ?option]
+       [?bonus :focus-bonus/focus ?focus]
+       [?focus :focus/name ?name]] game)
+;; Sniper and Gunslinger each have one option. Close Combatant has three.
+
+(d/q '[:find ?points ?name ?maximum
+       :where
+       [?row :table/result "+2 Mental"]
+       [?row :table/action ?action]
+       [?action :action/points ?points]
+       [?action :action/attribute-group ?group]
+       [?group :attribute-group/attributes ?attribute]
+       [?attribute :db/ident ?name]
+       [?action :action/rule ?rule]
+       [?rule :growth/maximum ?maximum]] game)
+;; Two points. Intelligence, Wisdom or Charisma. Maximum score 18.
+
+(d/close conn)
+```
+
+The default directory is `data/resources`. Both functions accept a custom
+directory as their last argument. Building reruns the queries. Opening only
+reads the current edition. The publisher checks the complete EDN against
+the previous snapshot. Identical records reuse it. A change builds a new
+directory, validates the round trip, closes the writer and atomically replaces
+`current.edn`. Use one writer per directory. Existing readers retain the old
+edition until reopened. Older and interrupted editions remain on disk. Keep
+the current one and any directory with active readers. No PDF, campaign or
+previous edition is deleted.
+
+### Resource contracts
+
+The chapter functions still return EDN. In the game database the fields in
+`resources/reference-attributes` are direct relationships. A keyword becomes
+one reference and a set becomes many. Unit tags, categories and ordered
+vectors retain their ordinary representations. The identity of a weapon
+lives on its effect record. Faction asset identities include category.
+Both directions of the Eugenics Cult tag and asset link are supported.
+
+The page 27 quick-focus choices keep every label and position. Two editorial
+aliases map Close Combat to Close Combatant and Entertain to Perform. The
+example holdings retain Forces as printed while matching Force. Review these
+mappings when changing editions. The two outcomes for roll 16 on the drill
+table both remain available.
+
+The level table now uses `:skill/level` and `:skill/description`. The
+printed column name stays on the parent. Column roll rows carry the printed
+title in `:table/name` and their discriminator in `:table/key`. Faction
+asset damage uses `:damage/dice` and attack checks use `:attack/dice`.
+Ship action timing uses `:ship-action/timing`. Both Slowtime Window and Alert
+use `:initiative/surprise-immunity?`. The former requires activation.
+
 ## Discover chapter queries
+
+`com.shc.stars-without-numbers.chapters` is the book index. Each chapter has
+its own namespace under `chapters`, including its own database setup comment.
+The original short calls such as `(ch/background-table snapshot)` still work.
+For new calls, require the chapter directly or discover its Vars by metadata.
+Use the defining namespace for REPL redefinitions.
+
+```clojure
+(require '[com.shc.stars-without-numbers.chapters :as ch]
+         '[com.shc.stars-without-numbers.chapters.starships :as ships])
+
+;; All qualified symbols. Discovery does not open the database.
+(ch/query-symbols {})
+
+;; Print the symbols alongside selected metadata.
+(for [s (ch/query-symbols {:query/chapter :starships})]
+  [s (select-keys (meta s) [:query/pages :resource/kind :resource/entity])])
+
+;; Look up a single subsection and call it with an open database value.
+(let [[s] (ch/query-symbols {:resource/entity :ship-action})]
+  ((resolve s) snapshot))
+
+(ships/ship-combat-actions snapshot)
+```
+
+A symbol's metadata is available with `meta` in the REPL. Ordinary EDN printing
+omits it. To save a directory, put selected fields into the records explicitly.
+The resource's `:resource/query` remains the short symbol for compatibility.
+
+```clojure
+(mapv (fn [s]
+        (assoc (select-keys (meta s) [:query/book :query/chapter :query/pages
+                                     :query/kind :resource/kind :resource/entity
+                                     :resource/name :table/kind :query/embedded-tables])
+               :symbol s))
+      (ch/query-symbols {}))
+```
 
 Every var returned by `query-vars` takes one database value. A var is callable,
 so the same code can list functions or run them against a single snapshot.
@@ -329,14 +490,14 @@ listed facts are available. Other conditions can still require reading the text.
 | Character Creation | Background outcomes, class choices, focus benefits and skill restrictions | Check situational benefits and interactions individually. |
 | Psionics | Six disciplines, 30 core levels, 63 technique effects, Effort and System Strain | Distinguish base cost, surcharges and waivers. Destination safety remains situational. |
 | Systems | Three saves, four action types, eleven common actions, checks, injuries and hazards | Keep conflicting rulings. Page 50 calls dropping an item Instant. The summary on page 59 says On Turn. |
-| Equipment and Vehicles | Encumbrance, range, Shock, burst fire, suppression and reload exceptions | Vehicle, cyberware and fitting effects still need individual treatment. |
-| Starships | Crew bounds for 12 hulls, qualities for 19 weapons, fighter modifiers and ammunition scaling | Follow up on drill conditions, command actions, repairs and individual fittings. |
+| Equipment and Vehicles | Vehicle combat, seven mount capacities, eight drone ranges, 16 fittings, 24 implants, special ammunition and Shock | The text leaves cycle mount capacity unspecified. Implant records retain the description for situational restrictions. |
+| Starships | 45 fittings, 18 mods, 18 combat actions, spike travel, maintenance and field repairs | Keep unprinted component costs absent. Check each fitting description for prerequisites and exceptions. |
 | The History of Space | Ordered events and years | Narrative context stays in the text. |
-| Sector Creation | Star placement parameters, world tag counts, world tables and tag details | Route selection and world-specific exceptions need separate review. |
-| Adventure Creation | Basic and slower XP awards, reward tables and seeds | Award triggers and alternate pacing depend on campaign choices. |
-| Xenobestiary | Movement, saves and attack counts for 19 humans, seven robots and eight beasts | Special attacks, poison effects and creature abilities still use prose. |
-| Factions | Attack and defense ratings, counter damage and permission codes for 75 assets | Five special attack outcomes need asset-specific interpretation. Check turn actions and upkeep separately. |
-| Game Master Resources | Trade prices, bargaining and loss checks, names and one-roll tables | Salvage and conversion guidance still require text. |
+| Sector Creation | Star placement, primary-world table order, tags and world data | The GM can reconcile conflicting tags or reroll. Route decisions remain contextual. |
+| Adventure Creation | Base awards, personal and group goals, loot thresholds, spending exclusions and rewards | The GM decides which missions merit a bonus. |
+| Xenobestiary | Combat statistics, NPC Effort, swarms, poison treatment and 12 independent timing cells | Poison effect, onset and duration use separate rolls. Pairing all three fields by row would give incorrect outcomes. |
+| Factions | Income, upkeep, nine actions and five special attacks linked to the 75-asset catalog | Asset descriptions can contain other non-attack abilities. |
+| Game Master Resources | Trade, salvage guidelines, conversion rules, names and one-roll tables | Salvage rates are estimates. Skill equivalence and campaign pacing require judgment. |
 
 ### Join two chapters
 

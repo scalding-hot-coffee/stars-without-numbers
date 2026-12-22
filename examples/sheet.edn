@@ -1,0 +1,15 @@
+{:character/name "Mira Vale" :character/class "Warrior" :character/background "Soldier"
+ :character/level 1 :character/xp 0 :character/homeworld "Lark" :character/species "Human"
+ :character/attack "+1" :character/skill-points 0 :character/hp 8 :character/max-hp 8
+ :character/strain 0 :character/permanent-strain 0 :character/credits 120 :character/debts 0
+ :save/physical 13 :save/evasion 13 :save/mental 14
+ :attribute/strength 12 :attribute/dexterity 14 :attribute/constitution 14
+ :attribute/intelligence 10 :attribute/wisdom 9 :attribute/charisma 7
+ :modifier/strength 0 :modifier/dexterity "+1" :modifier/constitution "+1"
+ :modifier/intelligence 0 :modifier/wisdom 0 :modifier/charisma "-1"
+ :skill/shoot 1 :skill/notice 0 :skill/exert 0 :skill/survive 0
+ :focus-1/name "Gunslinger" :focus-1/level 1 :weapon-1/name "Laser pistol"
+ :weapon-1/attack "+4" :weapon-1/damage "1d6+1" :weapon-1/ammo 10
+ :armor-1/name "Armored undersuit" :armor-1/ac 14 :readied/item-1 "Compad"
+ :character/stowed "Rations, five days" :character/languages "Mandate"
+ :character/goals "Find the missing crew of the relay station on Lark."}
