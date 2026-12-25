@@ -1,19 +1,14 @@
 (ns com.shc.stars-without-numbers.chapters.factions
-  (:require [clojure.string :as str]
-            [datalevin.core :as d]
+  (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
              :refer [resource prose table label-ident cell-value running-head chapter-rules
                      stat-table]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Factions
 
@@ -68,7 +63,9 @@
                [(?value ?price) ?cost]
                [(parse-long ?tech) ?tl]
                [(clojure.string/trim ?note) ?code]
-               [(hash-map :asset/category ?category :asset/rating ?rating :asset/name ?name
+               [(str ?category " " ?name) ?label]
+               [(com.shc.stars-without-numbers.chapters.shared/label-ident "asset" ?label) ?ident]
+               [(hash-map :asset/ref ?ident :asset/category ?category :asset/rating ?rating :asset/name ?name
                           :asset/hp ?hp :asset/cost ?cost :asset/tl ?tl :asset/type ?type
                           :asset/attack ?attack :asset/counter ?counter :asset/note ?code) ?entry]]
              db #"(?m)^(Cunning|Force|Wealth) (\d)\n((?:.+ [\d*-]+ [\d*]+ \d .+\n)+)"
@@ -109,11 +106,9 @@
              (and [(= ?counter "Special")] [(hash-map :asset/can-counter? true :counter/special? true) ?response])
              (and [(re-find ?damage ?counter) [_ ?dice]]
                   [(hash-map :asset/can-counter? true :counter/dice ?dice) ?response]))
-           [(merge ?row ?offense ?response) ?asset]
-           [(get ?row :asset/name) ?name]
-           [(get ?row :asset/category) ?category]
-           [(str ?category " " ?name) ?label]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "asset" ?label) ?ident]
+           [(get ?row :asset/ref) ?ident]
+           [(dissoc ?row :asset/ref) ?base]
+           [(merge ?base ?offense ?response) ?asset]
            [(assoc ?asset :db/ident ?ident :asset/special-action? ?action :asset/permission-required? ?permission
                    :asset/special-feature-or-cost? ?special) ?entry]]
          (:table/rows (faction-assets db))
@@ -212,7 +207,9 @@
              [(parse-long ?b) ?cunning]
              [(parse-long ?c) ?wealth]
              [(parse-long ?hp) ?health]
-             [(hash-map :faction/name ?name :faction/description ?description
+             [(com.shc.stars-without-numbers.chapters.shared/label-ident "faction" ?name) ?id]
+             [(com.shc.stars-without-numbers.chapters.shared/label-ident "faction-tag" ?tags) ?tag]
+             [(hash-map :db/ident ?id :faction/tag ?tag :faction/name ?name :faction/description ?description
                         :faction/force ?force :faction/cunning ?cunning :faction/wealth ?wealth
                         :faction/hit-points ?health :faction/assets ?assets :faction/tags ?tags) ?entry]]
            db #"(?ms)^Example Factions\n(.*?)^228•"
@@ -396,6 +393,7 @@
     (d/q '[:find (distinct ?entry) .
            :in [?example ...] [?asset ...] [?tag ...] ?split ?line
            :where
+           [(get ?example :db/ident) ?owner]
            [(get ?example :faction/name) ?faction]
            [(get ?example :faction/tags) ?tag-name]
            [(get ?tag :faction-tag/name) ?tag-name]
@@ -411,7 +409,7 @@
            [(get ?asset :db/ident) ?id]
            [(get ?asset :asset/requires-tag ?tag-id) ?required]
            [(= ?tag-id ?required)]
-           [(hash-map :faction/name ?faction :holding/tag ?tag-id :holding/label ?label
+           [(hash-map :holding/faction ?owner :faction/name ?faction :holding/tag ?tag-id :holding/label ?label
                       :holding/asset ?id) ?entry]]
          (:collection/items (example-factions db))
          (concat (:collection/items (asset-combat db)) (:collection/items (faction-tag-assets db)))
@@ -419,3 +417,6 @@
 
 (comment
   (example-faction-assets db))
+
+(comment
+  (d/close conn))

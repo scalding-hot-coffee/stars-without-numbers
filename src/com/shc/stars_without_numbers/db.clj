@@ -1,4 +1,6 @@
 (ns com.shc.stars-without-numbers.db
+  {:clj-kondo/config '{:lint-as {datalevin.core/with-transaction clojure.core/let}
+                       :linters {:unresolved-var {:exclude [datalevin.core/with-transaction]}}}}
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [com.shc.edn-schema.core :as schema]
@@ -33,6 +35,11 @@
                                                            :datom d/datom})]
          (d/conn-from-datoms datoms path schema))))))
 
+(comment
+  (do
+    (def conn (connect))
+    (def db (d/db conn))))
+
 (defn- resource-retractions [db]
   ;; Walk owned facts once. retractEntity also searches for incoming edges
   ;; across the entire source schema for each of the 13k resource entities.
@@ -40,44 +47,83 @@
                  (map (fn [fact] [:db/retract (:e fact) (:a fact) (:v fact)])))
         (d/datoms db :ave :swn/derived true)))
 
+(comment
+  (count (resource-retractions db)))
+
 (defn retract-resources!
   "Remove the owned facts. Schema stays installed."
   [conn]
   (when-let [tx (not-empty (resource-retractions (d/db conn)))]
     (d/transact! conn tx)))
 
+(comment
+  ;; Demonstrate removal on an empty, temporary connection.
+  (let [scratch (d/create-conn)]
+    (try (retract-resources! scratch)
+         (finally (d/close scratch)))))
+
+(defn replace-resources!
+  "Replace the derived graph with a fresh extraction. Use a single writer and no external refs."
+  [target records]
+  (let [{:keys [schema tx-data]} (resources/prepare records)
+        attrs (-> schema
+                  (assoc :swn/derived {:db/valueType :db.type/boolean})
+                  (assoc-in [:db/ident :db/unique] :db.unique/identity))
+        defaults {:db/cardinality :db.cardinality/one}
+        current (d/schema target)
+        db (d/db target)
+        ;; Only derived data may change representation. A populated keyword
+        ;; field must be emptied before Datalevin can install a ref.
+        upgrades (into #{}
+                       (for [[k spec] attrs
+                             :let [old (merge defaults (current k))]
+                             :when (and (not (:db/unique old))
+                                        (or (and (resources/reference-attributes k)
+                                                 (= :db.type/keyword (:db/valueType old))
+                                                 (= :db.type/ref (:db/valueType spec))
+                                                 (= (:db/cardinality old) (:db/cardinality (merge defaults spec))))
+                                            (and (= k :class/abilities)
+                                                 (= :db.type/ref (:db/valueType old))
+                                                 (= :db.cardinality/one (:db/cardinality old))
+                                                 (= {:db/valueType :db.type/ref :db/cardinality :db.cardinality/many} spec)))
+                                        (every? #(seq (d/datoms db :eav (:e %) :swn/derived true))
+                                                (d/datoms db :ave k)))]
+                         k))
+        installed (apply dissoc current upgrades)
+        ids (into #{} (map second) tx-data)]
+    (doseq [[k spec] attrs
+            :let [existing (installed k)]
+            :when (and existing
+                       (not= (merge defaults spec)
+                             (merge defaults (select-keys existing [:db/valueType :db/cardinality :db/unique]))))]
+      (throw (ex-info "Incompatible resource schema" {:attribute k :existing existing :requested spec})))
+    ;; Datalevin's built-in :db/ident upserts. Never absorb a source entity.
+    (let [names (into #{} (keep (fn [[_ _ a v]] (when (= a :db/ident) v))) tx-data)]
+      (doseq [fact (d/datoms db :ave :db/ident)
+              :when (and (names (:v fact)) (empty? (d/datoms db :eav (:e fact) :swn/derived true)))]
+        (throw (ex-info "Resource identity already in use" {:ident (:v fact)}))))
+    (let [new-attrs (apply dissoc attrs (keys installed))
+          old (resource-retractions db)
+          tx (into tx-data (map (fn [id] [:db/add id :swn/derived true])) ids)]
+      (d/with-transaction [writer target]
+        (when (seq old) (d/transact! writer old))
+        (when (seq new-attrs) (d/update-schema writer new-attrs))
+        (d/transact! writer tx))
+      {:resources (count records) :entities (count ids)})))
+
+(comment
+  (replace-resources! conn (resources/extract db)))
+
 (defn transact-resources!
-  "Extract from the rulebook into the same connection or a dedicated target.
-   Replace the complete derived graph. Use a single writer and no external refs."
+  "Extract from the rulebook into the same connection or a dedicated target."
   ([conn] (transact-resources! (d/db conn) conn))
   ([source-db target]
-   (let [records (resources/extract source-db)
-         {:keys [schema tx-data]} (resources/prepare records)
-         attrs (-> schema
-                   (assoc :swn/derived {:db/valueType :db.type/boolean})
-                   (assoc-in [:db/ident :db/unique] :db.unique/identity))
-         installed (d/schema target)
-         defaults {:db/cardinality :db.cardinality/one}
-         ids (into #{} (map second) tx-data)]
-     (doseq [[k spec] attrs
-             :let [existing (installed k)]
-             :when (and existing
-                        (not= (merge defaults spec)
-                              (merge defaults (select-keys existing [:db/valueType :db/cardinality :db/unique]))))]
-       (throw (ex-info "Incompatible resource schema" {:attribute k :existing existing :requested spec})))
-     ;; Datalevin's built-in :db/ident upserts. Never absorb a source entity.
-     (let [db (d/db target)
-           names (into #{} (keep (fn [[_ _ a v]] (when (= a :db/ident) v))) tx-data)]
-       (doseq [fact (d/datoms db :ave :db/ident)
-               :when (and (names (:v fact)) (empty? (d/datoms db :eav (:e fact) :swn/derived true)))]
-         (throw (ex-info "Resource identity already in use" {:ident (:v fact)}))))
-     (when-let [new-attrs (not-empty (apply dissoc attrs (keys installed)))]
-       (d/update-schema target new-attrs))
-     (let [old (resource-retractions (d/db target))
-           tx (into (into old tx-data)
-                    (map (fn [id] [:db/add id :swn/derived true])) ids)]
-       (d/transact! target tx)
-       {:resources (count records) :entities (count ids)}))))
+   (replace-resources! target (resources/extract source-db))))
+
+(comment
+  ;; Explicitly rebuild derived resources, then refresh the db value.
+  (transact-resources! conn)
+  (def db (d/db conn)))
 
 ;; Each edition is built separately. Only the small pointer changes on publish.
 (defn- current-snapshot [dir]
@@ -89,6 +135,9 @@
           (throw (ex-info "Invalid resource snapshot" {:dir dir})))
         snapshot))))
 
+(comment
+  (current-snapshot "data/resources"))
+
 (defn connect-resources
   "Open the published game resources without reading the PDF or rerunning queries."
   ([] (connect-resources "data/resources"))
@@ -96,6 +145,19 @@
    (if-let [{:keys [generation]} (current-snapshot dir)]
      (d/create-conn (.getCanonicalPath (io/file dir generation)))
      (throw (ex-info "No resource snapshot. Run build-resources! first." {:dir dir})))))
+
+(comment
+  ;; After build-resources! has published a standalone edition.
+  (let [game (connect-resources)]
+    (try
+      (d/q '[:find ?name (count ?option)
+             :where
+             [?bonus :ability/eligible-skills ?shoot]
+             [?shoot :db/ident :skill/shoot]
+             [?bonus :ability/eligible-skills ?option]
+             [?bonus :ability/focus ?focus]
+             [?focus :focus/name ?name]] (d/db game))
+      (finally (d/close game)))))
 
 (defn publish-resources!
   "Publish a complete vector of extracted records. Reuse an identical edition.
@@ -132,28 +194,16 @@
                                                    StandardCopyOption/REPLACE_EXISTING]))
         entry))))
 
+(comment
+  (publish-resources! "data/resources" (resources/extract db)))
+
 (defn build-resources!
   "Run the chapter queries against one PDF database value, then publish."
   ([db] (build-resources! db "data/resources"))
   ([db dir] (publish-resources! dir (resources/extract db))))
 
 (comment
-  (def conn (connect))
-  (transact-resources! conn)
-  (def combined (d/db conn))
-  (d/close conn))
+  (build-resources! db))
 
 (comment
-  (def pdf-conn (connect))
-  (build-resources! (d/db pdf-conn))
-  (d/close pdf-conn)
-  (def game-conn (connect-resources))
-  (def game (d/db game-conn))
-  (d/q '[:find ?name (count ?option)
-         :where
-         [?bonus :focus-bonus/skills ?shoot]
-         [?shoot :db/ident :skill/shoot]
-         [?bonus :focus-bonus/skills ?option]
-         [?bonus :focus-bonus/focus ?focus]
-         [?focus :focus/name ?name]] game)
-  (d/close game-conn))
+  (d/close conn))

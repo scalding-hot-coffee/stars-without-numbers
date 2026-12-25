@@ -58,9 +58,9 @@ derived entities when the queries change.
 
 (d/q '[:find ?name
        :where
-       [?bonus :focus-bonus/skills ?s]
+       [?bonus :ability/eligible-skills ?s]
        [?s :db/ident :skill/shoot]
-       [?bonus :focus-bonus/focus ?f]
+       [?bonus :ability/focus ?f]
        [?f :focus/name ?name]] game)
 
 ;; Optional cleanup of derived facts, leaving the PDF and schema intact.
@@ -72,6 +72,19 @@ Use one writer. Replacement assigns new numeric entity IDs. Keep permanent
 links out of this disposable database. The two-argument form accepts a PDF
 database value and a clean target connection. Use the standalone publisher
 below to produce a versioned edition instead.
+
+To refresh both databases from one extraction, evaluate these forms with
+the rulebook connection open. Each write is independent. A combined refresh
+retracts the previous derived facts, upgrades eligible owned fields and
+installs their replacements inside one transaction. A conflicting source
+field stops the refresh. Re-evaluate the db value after a write.
+
+```clojure
+(require '[com.shc.stars-without-numbers.resources :as resources])
+(def records (resources/extract (d/db conn)))
+(db/replace-resources! conn records)
+(db/publish-resources! "data/resources" records)
+```
 
 ## Fill a character sheet
 
@@ -113,10 +126,10 @@ The game database is a derived snapshot. Keep campaign state elsewhere.
 
 (d/q '[:find ?name (count ?option)
        :where
-       [?bonus :focus-bonus/skills ?shoot]
+       [?bonus :ability/eligible-skills ?shoot]
        [?shoot :db/ident :skill/shoot]
-       [?bonus :focus-bonus/skills ?option]
-       [?bonus :focus-bonus/focus ?focus]
+       [?bonus :ability/eligible-skills ?option]
+       [?bonus :ability/focus ?focus]
        [?focus :focus/name ?name]] game)
 ;; Sniper and Gunslinger each have one option. Close Combatant has three.
 
@@ -179,8 +192,11 @@ Use the defining namespace for REPL redefinitions.
 (require '[com.shc.stars-without-numbers.chapters :as ch]
          '[com.shc.stars-without-numbers.chapters.starships :as ships])
 
-;; All qualified symbols. Discovery does not open the database.
+;; All published queries. Discovery does not open the database.
 (ch/query-symbols {})
+
+;; Source projections used to build the grants, excluded from publication.
+(ch/query-symbols {:query/intermediate? true})
 
 ;; Print the symbols alongside selected metadata.
 (for [s (ch/query-symbols {:query/chapter :starships})]
@@ -195,7 +211,9 @@ Use the defining namespace for REPL redefinitions.
 
 A symbol's metadata is available with `meta` in the REPL. Ordinary EDN printing
 omits it. To save a directory, put selected fields into the records explicitly.
-The resource's `:resource/query` remains the short symbol for compatibility.
+Each resource stores its defining Var's fully qualified symbol in
+`:resource/query`. Use `(requiring-resolve (:resource/query result))` to recover
+the callable Var. Refresh previously transacted resources to update old symbols.
 
 ```clojure
 (mapv (fn [s]
@@ -335,6 +353,38 @@ headings or chapter titles in this edition.
 The integration test uses `db/connect`. Set `SWN_RULEBOOK_DIR` to a separate
 rulebook directory containing `db/` to run against an existing copy.
 
+## Following catalog links
+
+Use `:background/ref` from either background table to reach the full profile.
+The d20 blurb stays on the row. Quick skills include the free skill once.
+Four profiles list skills in a different order from the quick table, so each
+keeps its own positions. In the published database, this query returns
+Worker's Connect, Exert and Work in printed order.
+
+```clojure
+(sort-by first
+  (d/q '[:find ?i ?name ?level
+         :where
+         [?bg :db/ident :background/worker]
+         [?bg :background/quick-actions ?slot]
+         [?slot :schema/index ?i]
+         [?slot :action/ref ?grant]
+         [?grant :action/level ?level]
+         [?grant :action/skills ?skill]
+         [?skill :skill/name ?name]] game))
+```
+
+Named bonus and psychic rows link directly to a skill via `:skill/ref`.
+Follow `:table/action` for the effect. Bonus roll 20 leaves the target open.
+The Psychic table references its class grant through `:psychic/selection`.
+
+`equipment-packages` returns ten profiles with numeric credits and ordered
+items. Use `:item/order` and `:equipment-package/credits-order` to reconstruct
+the original list. Follow `:item/ref` to a weapon, armor, general equipment or
+pharmaceutical definition. The Soldier carries 80 rounds. The Combat Rifle
+holds 30. For tech choices, match `:item/tl` to `:variant/tl` in
+`:equipment/variants`. The rope's tech level is unspecified.
+
 ## Querying rule actions
 
 Discover action collections with `(ch/query-vars {:resource/entity :action})`.
@@ -384,30 +434,36 @@ This example follows a Growth result to its eligible attributes and cap.
 
 ## Focus skill bonuses
 
-`focus-skill-bonuses` returns 21 records from the 25 foci. Each links a focus
+`focus-benefits` includes 21 records of type `:ability/bonus-skill`. Each links a focus
 to the skill or skills named in its bonus sentence. For instance, Shocking
 Assault offers one pick from Punch and Stab. These are candidate skills
 before checking character eligibility. Additional restrictions such as a
 Partial Psychic's initial discipline remain in the focus description.
 
 ```clojure
-{:focus-bonus/focus :focus/shocking-assault
- :focus-bonus/level 1
- :focus-bonus/text "Gain Punch or Stab as a bonus skill."
- :focus-bonus/skills #{:skill/punch :skill/stab}}
+{:db/ident :ability/shocking-assault-1-bonus-skill
+ :ability/type :ability/bonus-skill
+ :ability/focus :focus/shocking-assault
+ :ability/order 1
+ :ability/skill-picks 1
+ :ability/creation-rule :swn.rule/skill-training
+ :ability/advancement-rule :swn.rule/focus-advancement
+ :ability/level 1
+ :ability/description "Gain Punch or Stab as a bonus skill."
+ :ability/eligible-skills #{:skill/punch :skill/stab}}
 ```
 
-At creation, follow `:focus-bonus/creation-rule` to `:training/rule` in
+At creation, follow `:ability/creation-rule` to `:training/rule` in
 `training-actions`. The page 19 example picks Sniper and Gunslinger.
 They each grant Shoot, so the second receipt gives Shoot-1.
 
-During advancement, follow `:focus-bonus/advancement-rule` to the page 57
+During advancement, follow `:ability/advancement-rule` to the page 57
 facts. This example asks whether the Sniper bonus exactly covers the next
 skill level for a character with Shoot-1. It reads the three-point cost
 from the separate skill cost table. No character state is changed.
 
 ```clojure
-(def catalog (ch/focus-skill-bonuses snapshot))
+(def catalog (ch/focus-benefits snapshot))
 (def advancement (ch/focus-advancement-rules snapshot))
 (def costs (:table/rows (ch/skill-point-costs snapshot)))
 
@@ -415,10 +471,10 @@ from the separate skill cost table. No character state is changed.
        :in ?catalog ?focus ?rule [?cost ...] ?current
        :where
        [(get ?catalog :collection/items) [?bonus ...]]
-       [(get ?bonus :focus-bonus/focus) ?ref]
+       [(get ?bonus :ability/focus) ?ref]
        [(= ?ref ?focus)]
-       [(get ?bonus :focus-bonus/skills) [?skill ...]]
-       [(get ?catalog :focus-bonus/advancement-rule) ?id]
+       [(get ?bonus :ability/eligible-skills) [?skill ...]]
+       [(get ?bonus :ability/advancement-rule) ?id]
        [(get ?rule :db/ident) ?id]
        [(get ?rule :focus-advancement/skill-points) ?points]
        [(inc ?current) ?next]
@@ -434,18 +490,53 @@ Use these queries on the same snapshot. All page references below are printed.
 
 | Query | Facts |
 |---|---|
-| `classes` | Four starting profiles on pages 17–18. Each class has a `:db/ident`. Adventurer also names three partial class entities and the number to choose. |
-| `class-abilities` | Six records keyed by `:ability/class`. A full class and its partial version have distinct IDs. |
+| `classes` | Four starting profiles on pages 17–18. Each class has a `:db/ident`. Adventurer grants one choice ability. |
+| `partial-classes` | Three profiles available to Adventurer through `:ability/partial-classes`. Select two distinct options. |
+| `class-abilities` | 17 grants from seven profiles. Follow `:class/abilities` and sort by `:ability/order`. |
 | `class-advancement-rules` | Common HP, saves, skill points and psychic advancement on pages 56–57. |
 | `focus-selection-rules` | General starting allowance, stacking and upgrades on page 19. |
 | `foci` | Printed descriptions and levels, including eligibility restrictions and unlevelled Unique Gift. |
-| `focus-benefits` | 48 level records from pages 20–23. Join `:focus-benefit/focus` to a focus ID and select `:focus-benefit/level`. |
-| `focus-skill-bonuses` | The 21 bonus skill choices, linked to creation and advancement rules. |
+| `focus-benefits` | 99 abilities across 48 levels on pages 20–23. Join `:ability/focus` to the focus, then select `:ability/level`. |
+
+The earlier `focus-skill-bonuses` query is retired. Use `focus-benefits` and
+select `:ability/type :ability/bonus-skill`. All 25 foci retain their original
+`:focus/levels` text. Unique Gift has no numbered grants. For the other 24,
+follow `:focus/abilities` and sort by level and order. Filter the common
+query metadata with `(ch/query-symbols {:resource/entity :ability})` to find
+both class and focus definitions.
+
+Each class and partial profile has a set of `:class/abilities` references.
+Each definition keeps its class, order, description and mechanical fields.
+The class name scopes its ID so differently worded partial abilities retain
+their own printed text. Common mechanics use the same attribute names.
+The previous `:warrior/action` and `:warrior/uses-per-scene` fields are now
+`:ability/action` and `:ability/uses-per-scene`. The Expert reroll also uses
+`:ability/uses-per-scene` and has type `:ability/skill-reroll`.
+
+```clojure
+;; game is the combined db value or the standalone resource db value.
+(sort-by first
+  (d/q '[:find ?order ?description
+         :where
+         [?class :db/ident :class/warrior]
+         [?class :class/abilities ?ability]
+         [?ability :ability/order ?order]
+         [?ability :ability/description ?description]] game))
+
+(d/q '[:find ?skill
+       :where
+       [?focus :db/ident :focus/shocking-assault]
+       [?focus :focus/abilities ?grant]
+       [?grant :ability/type :ability/bonus-skill]
+       [?grant :ability/eligible-skills ?option]
+       [?option :db/ident ?skill]] game)
+;; Choose one of Punch and Stab.
+```
 
 For an Adventurer, keep the base profile and join the abilities of the two
 selected partial classes. A Partial Warrior adds cumulative attack increments
-at levels 1 and 5. A Warrior's printed `:class/starting-hp-roll` already
-includes the first +2. Count that bonus only once. The advancement fields
+at levels 1 and 5. A Warrior's `:class/printed-hp-roll` includes the first +2.
+Use `:class/starting-hp-roll` (1d6) with the Warrior's HP grant to count it once. The advancement fields
 describe a fresh roll of all hit dice, with a Constitution modifier and
 minimum on each die. The bonus for Die Hard is separate.
 
@@ -460,8 +551,8 @@ choices open.
        :where
        [(get ?focus :db/ident) ?id]
        [(= ?id :focus/psychic-training)]
-       [(get ?bonus :focus-bonus/focus) ?id]
-       [(get ?bonus :focus-bonus/skills) [?skill ...]]
+       [(get ?bonus :ability/focus) ?id]
+       [(get ?bonus :ability/eligible-skills) [?skill ...]]
        [(get ?focus :focus/required-classes) [?class ...]]
        [(get ?ability :ability/class) ?class]
        [(get ?ability :psychic/restricted?) ?restricted]
@@ -469,7 +560,7 @@ choices open.
        (or-join [?restricted ?limited ?skill]
          [(false? ?restricted)]
          (and [(true? ?restricted)] [(true? ?limited)] [(= ?skill ?initial)]))]
-     (:collection/items (ch/foci snapshot)) (:collection/items (ch/focus-skill-bonuses snapshot))
+     (:collection/items (ch/foci snapshot)) (:collection/items (ch/focus-benefits snapshot))
      (:collection/items (ch/class-abilities snapshot)) :skill/telepathy)
 ```
 
@@ -499,6 +590,86 @@ listed facts are available. Other conditions can still require reading the text.
 | Factions | Income, upkeep, nine actions and five special attacks linked to the 75-asset catalog | Asset descriptions can contain other non-attack abilities. |
 | Game Master Resources | Trade, salvage guidelines, conversion rules, names and one-roll tables | Salvage rates are estimates. Skill equivalence and campaign pacing require judgment. |
 
+### Follow a rule to its effects
+
+`psionic-abilities` publishes 118 grants from the 93 printed technique
+levels and effects. `core-technique-levels` and `technique-effects` are
+intermediate queries. Call them directly for inspection. Join on `:ability/technique` and filter by `:ability/level`. Level
+matters when an ability increases an earlier bonus. Keep `:ability/options`
+and `:ability/requires-ability` attached to their parent effect.
+
+`cyberware-abilities` and `equipment-mod-abilities` separate per-use costs
+and item-specific bonuses from the owner. For example, look up the reroll
+cost on the Twitchlock grant. The profile retains the complete text.
+`combat-action-abilities` separates durations under one activation.
+
+```clojure
+(d/q '[:find ?type ?until
+       :where
+       [?action :db/ident :combat-action/total-defense]
+       [?action :combat-action/abilities ?grant]
+       [?grant :ability/type ?type]
+       [?grant :ability/duration ?until]] game)
+
+(d/q '[:find ?ship ?part ?count
+       :where
+       [?s :ship/name ?ship]
+       [?s :ship/loadout ?loadout]
+       [?loadout :schema/items ?installation]
+       [?installation :installation/component ?component]
+       [?component :db/ident ?part]
+       [?installation :installation/count ?count]
+       [(> ?count 1)]] game)
+```
+
+The second query counts installed units. Cargo capacity uses `:cargo/tons`
+and ammunition uses `:ammunition/rounds`. The base drive rating stays on the
+ship. Use `:holding/faction` and `:holding/asset` to follow the corresponding
+relationships on example factions.
+
+Follow `:ship/hull` for the catalog specification. A particular ship may
+have a different crew complement. Order installations within each
+`:installation/category`. Use `:bay/ship` for named carried ships. The
+carrier's generic fighters keep their label without an inferred model.
+
+### Query the published edition
+
+Refresh the combined graph or open the current standalone edition first.
+The previous generic psionic IDs ending in `-power` have changed. Discover
+grants by owner, level and effect type. Only the new grants are published.
+Look up activation with `:ability/action`, duration with `:ability/duration`,
+base AC with `:armor/base-ac` and bonuses with `:armor/ac-bonus`.
+
+```clojure
+;; At level 3 both +1 Effort grants count. Keep the grant in the basis.
+(d/q '[:find (sum ?bonus) .
+       :with ?grant
+       :where
+       [?owner :db/ident :technique/psychic-refinement]
+       [?grant :ability/technique ?owner]
+       [?grant :ability/level ?level]
+       [(<= ?level 3)]
+       [?grant :ability/cumulative? true]
+       [?grant :psychic/effort-bonus ?bonus]] game)
+
+;; Purchase and sale have independent checks. Each has its own price dice.
+(d/q '[:find ?side ?price ?when ?die
+       :where
+       [?rule :db/ident :swn.rule/quick-trade]
+       [?rule :trade/deals ?deals]
+       [?deals :schema/items ?deal]
+       [?deal :trade/type ?side]
+       [?deal :trade/price-dice ?price]
+       [?deal :trade/risk ?risk]
+       [?risk :trade/trigger ?when]
+       [?risk :trade/risk-die ?die]] game)
+```
+
+A standard TL4 Dermal Armor implant grants AC 16 and protection from
+primitive melee Shock. Follow the optional grant only for an upgraded
+implant. A clinic's TL determines availability. Buying the TL5 version
+costs five times the base price, or 100,000 credits.
+
 ### Join two chapters
 
 The technique description says which save applies. The saving throw section
@@ -508,17 +679,18 @@ be defined once. Run this with a populated SWN database value named
 
 ```clojure
 (require '[com.shc.stars-without-numbers.chapters :as ch]
+         '[com.shc.stars-without-numbers.chapters.psionics :as psionics]
          '[datalevin.core :as d])
 
 (d/q '[:find ?pair
        :in [?effect ...] [?save ...]
        :where
-       [(get ?effect :technique-effect/technique) ?technique]
+       [(get ?effect :ability/technique) ?technique]
        [(= ?technique :technique/telepathic-assault)]
        [(get ?effect :technique/save) ?id]
        [(get ?save :db/ident) ?id]
        [(get ?save :save/best-modifier-from) ?pair]]
-     (:collection/items (ch/technique-effects snapshot))
+     (:collection/items (psionics/psionic-abilities snapshot))
      (:collection/items (ch/saving-throws snapshot)))
 ;; => #{[#{:attribute/wisdom :attribute/charisma}]}
 ```

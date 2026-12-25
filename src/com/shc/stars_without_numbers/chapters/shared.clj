@@ -3,14 +3,10 @@
             [datalevin.core :as d]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;; PDFTextStripper interleaves the columns on p. 25 and concatenates
 ;; multiple cells on p. 27. Read strings and text boundaries in draw order.
@@ -56,14 +52,18 @@
 ;; Returned resources carry the same discriminators as their discoverable vars.
 (defn resource
   ([query fields]
-   (let [{:keys [name query/book query/chapter query/pages] :as m} (meta query)]
-     (merge {:resource/query name
+   (let [{:keys [query/book query/chapter query/pages] :as m} (meta query)]
+     (merge {:resource/query (symbol query)
              :source/book book :source/chapter chapter :source/pages pages}
             (select-keys m [:resource/kind :resource/entity :resource/name :table/kind])
             (when-let [title (:table/name fields)] {:resource/name title})
             fields)))
   ([query field items]
    (resource query {field items})))
+
+(comment
+  (resource (requiring-resolve 'com.shc.stars-without-numbers.chapters.character-creation/skills)
+            :collection/items #{}))
 
 (defn paragraphs [s]
   ;; PDFTextStripper leaves a space at most soft wraps. A bare newline
@@ -90,8 +90,14 @@
   {:resource/kind :table :table/kind kind :table/name (first columns)
    :table/columns columns :table/rows rows})
 
+(comment
+  (table :lookup ["Score" "Modifier"] #{{:attribute/score 10 :attribute/modifier 0}}))
+
 (defn dice-table [title [die rows] & labels]
   (assoc (table :dice (into [die title] labels) rows) :table/name title :table/die die))
+
+(comment
+  (dice-table "Background" ["d20" #{{:table/roll 1 :background/name "Barbarian"}}]))
 
 (defn label-ident
   "Stable reference within a domain whose printed labels have distinct meanings."
@@ -187,7 +193,9 @@
 ;;; Stat tables. A capture corresponds to one printed column. Convert
 ;;; whole numbers only, keeping dice, alternatives, footnotes and units.
 
-(defn stat-table [db kind labels row fields & {:keys [stop note-pattern]}]
+(defn stat-table
+  "Use :reference [attribute domain] when the first printed column uniquely names an entity."
+  [db kind labels row fields & {:keys [stop note-pattern reference]}]
   (let [heading (->> labels
                      (mapcat #(str/split % #" "))
                      (map #(java.util.regex.Pattern/quote %))
@@ -197,7 +205,7 @@
                                "^\\d+• |^[^\\n•]{1,60} •\\d+|\\z)"))
         [rows notes]
         (d/q '[:find [(distinct ?entry) ?notes]
-               :in $ ?header ?row ?fields ?value ?footnote
+               :in $ ?header ?row ?fields ?value ?entry-map ?footnote
                :where
                [_ :PDFTextStripper/getText ?text]
                [(re-find ?header ?text) [_ ?body]]
@@ -205,8 +213,11 @@
                [(re-seq ?row ?body) [?match ...]]
                [(rest ?match) ?cells]
                [(mapv ?value ?cells) ?values]
-               [(zipmap ?fields ?values) ?entry]]
+               [(?entry-map ?fields ?values) ?entry]]
              db scope row fields cell-value
+             (if-let [[attr domain] reference]
+               (fn [ks vs] (assoc (zipmap ks vs) attr (label-ident domain (first vs))))
+               zipmap)
              (fn [body text]
                (if note-pattern
                  (mapv prose (re-seq note-pattern text))
@@ -328,3 +339,6 @@
 
 (comment
   (linked-rolls db 181))
+
+(comment
+  (d/close conn))

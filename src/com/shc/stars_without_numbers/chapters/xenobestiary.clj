@@ -1,19 +1,14 @@
 (ns com.shc.stars-without-numbers.chapters.xenobestiary
-  (:require [clojure.string :as str]
-            [datalevin.core :as d]
+  (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource prose table dice-table running-head chapter-rules stat-table
+             :refer [resource prose dice-table running-head chapter-rules stat-table
                      roll-table column-rolls]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Xenobestiary
 
@@ -68,8 +63,9 @@
            [(parse-long ?modifier) ?bonus]
            [(parse-long ?times) ?n]
            [(hash-map :attack/bonus ?bonus :attack/count ?n) ?facts]))
-    [(merge ?row ?facts) ?actor]
-    [(assoc ?actor :save/target ?target :movement/meters ?speed) ?entry]])
+    [(get ?row :npc/combat) ?id]
+    [(merge (dissoc ?row :npc/combat) ?facts) ?actor]
+    [(assoc ?actor :db/ident ?id :save/target ?target :movement/meters ?speed) ?entry]])
 
 (defn npcs
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -82,6 +78,7 @@
              (stat-table db :reference [title "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
                         #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
                         [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
+                        :reference [:npc/combat "human-combat"]
                         :stop (when (= title "General NPC Type") "Specific Examples HD AC "))))))
 
 (comment
@@ -120,7 +117,8 @@
   (resource #'robots
       (stat-table db :reference ["Robot Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves" "Cost"]
                   #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+) ([\d,]+)\h*$"
-                  [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves :npc/cost])))
+                  [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves :npc/cost]
+                  :reference [:npc/combat "robot-combat"])))
 
 (comment
   (robots db))
@@ -145,7 +143,8 @@
   (resource #'beasts
       (stat-table db :reference ["Beast Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
                   #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
-                  [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves])))
+                  [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
+                  :reference [:npc/combat "beast-combat"])))
 
 (comment
   (beasts db))
@@ -269,6 +268,33 @@
 (comment
   (creature-poison-rules db))
 
+(defn poison-effects
+  "The first d6 selects an effect. Repeating damage uses the separately rolled onset."
+  {:query/book :stars-without-number :query/chapter :xenobestiary
+   :query/pages [201 201] :query/kind :entities
+   :resource/kind :collection :resource/entity :poison-effect :resource/name "Poison"}
+  [db]
+  (resource #'poison-effects :collection/items
+    (d/q '[:find (distinct ?entry) .
+           :in [?row ...] ?damage ?condition
+           :where
+           [(get ?row :table/roll) ?roll]
+           [(get ?row :poison/effect) ?text]
+           (or-join [?text ?damage ?condition ?facts]
+             (and [(re-matches ?damage ?text) [_ ?dice ?field]]
+                  [(keyword "poison" ?field) ?interval]
+                  [(hash-map :poison/type :poison/damage :poison/damage-dice ?dice
+                             :poison/repeat-interval ?interval) ?facts])
+             (and [(re-matches ?condition ?text)]
+                  [(com.shc.stars-without-numbers.chapters.shared/label-ident "poison" ?text) ?type]
+                  [(hash-map :poison/type ?type) ?facts]))
+           [(assoc ?facts :table/roll ?roll :poison/effect ?text) ?entry]]
+         (:table/rows (poison-table db))
+         #"(\d+d\d+) dmg per (onset) interval" #"[A-Za-z]+")))
+
+(comment
+  (poison-effects db))
+
 (defn poison-intervals
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [201 201] :query/kind :entities
@@ -351,3 +377,6 @@
 
 (comment
   (swarm-rules db))
+
+(comment
+  (d/close conn))

@@ -20,14 +20,10 @@
             [com.shc.stars-without-numbers.chapters.game-master-resources :as gm]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;; Navigation uses the PDF's outline. Its Prev links preserve reading order
 ;; even when several bookmarks point to the same page.
@@ -210,20 +206,31 @@
     com.shc.stars-without-numbers.chapters.factions
     com.shc.stars-without-numbers.chapters.game-master-resources))
 
+;; CIDER can evaluate a chapter's ns form alone. Clojure then considers
+;; it loaded even though the query Vars below do not exist yet.
+(doseq [chapter-ns chapter-namespaces
+        :when (not-any? (comp :query/book meta val) (ns-publics chapter-ns))]
+  (require chapter-ns :reload))
+
 (defn query-vars
   "Discover callable query vars by any subset of their metadata.
-   Pass {} for the whole book, or e.g. {:query/chapter :psionics}."
+   Pass {} for published queries, {:query/chapter :psionics} for a chapter,
+   or {:query/intermediate? true} for the inputs used to build them."
   [criteria]
-  (->> chapter-namespaces
-       (mapcat (comp vals ns-publics))
-       (filter (fn [v]
-                 (let [m (meta v)]
-                   (and (:query/book m)
-                        (= criteria (select-keys m (keys criteria)))))))
-       (sort-by (juxt (comp :query/pages meta) (comp :name meta)))))
+  (let [intermediate? (boolean (:query/intermediate? criteria))
+        fields (dissoc criteria :query/intermediate?)]
+    (->> chapter-namespaces
+         (mapcat (comp vals ns-publics))
+         (filter (fn [v]
+                   (let [m (meta v)]
+                     (and (:query/book m)
+                          (= intermediate? (boolean (:query/intermediate? m)))
+                          (= fields (select-keys m (keys fields)))))))
+         (sort-by (juxt (comp :query/pages meta) (comp :name meta))))))
 
 (comment
   (mapv (comp :name meta) (query-vars {}))
+  (mapv (comp :name meta) (query-vars {:query/intermediate? true}))
   (mapv (comp :name meta) (query-vars {:table/kind :dice}))
   (mapv (comp :name meta) (query-vars {:query/embedded-tables :dice}))
   (mapv (comp :name meta) (query-vars {:resource/entity :skill}))
@@ -247,6 +254,10 @@
 (def label-ident #'shared/label-ident)
 
 (def character-creation-steps #'character/character-creation-steps)
+
+(comment
+  (character-creation-steps db))
+
 (def attribute-effects-table #'character/attribute-effects-table)
 (def attribute-score-range #'character/attribute-score-range)
 (def attribute-modifier-table #'character/attribute-modifier-table)
@@ -260,7 +271,6 @@
 (def classes #'character/classes)
 (def foci #'character/foci)
 (def class-abilities #'character/class-abilities)
-(def focus-skill-bonuses #'character/focus-skill-bonuses)
 (def focus-selection-rules #'character/focus-selection-rules)
 (def focus-benefits #'character/focus-benefits)
 (def equipment-packages #'character/equipment-packages)
@@ -271,7 +281,6 @@
 (def bonus-skill-table #'character/bonus-skill-table)
 (def training-actions #'character/training-actions)
 (def character-creation-rules #'character/character-creation-rules)
-(def backgrounds #'character/backgrounds)
 
 (def disciplines #'psionics/disciplines)
 (def core-techniques #'psionics/core-techniques)
@@ -457,3 +466,6 @@
 
 (comment
   (page-tables db 9))
+
+(comment
+  (d/close conn))

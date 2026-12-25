@@ -1,18 +1,13 @@
 (ns com.shc.stars-without-numbers.chapters.systems
-  (:require [clojure.string :as str]
-            [datalevin.core :as d]
+  (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
              :refer [resource paragraphs prose table cell-value chapter-rules stat-table]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Systems
 
@@ -704,6 +699,112 @@
 (comment
   (action-types db))
 
+(def ^:private total-defense-pattern
+  #"^(.*already employed their Main Action\.) (They become immune to Shock damage for the round from melee weapons, regardless of their Armor Class,) (and gain a ([+-]\d+) bonus to their Armor Class until their next turn\.)$")
+
+(defn- combat-action-entries [db]
+  (d/q '[:find ?id ?name ?type ?text
+         :in $ ?section ?heading ?clean
+         :where
+         [_ :PDFTextStripper/getText ?book]
+         [(re-find ?section ?book) [_ ?body]]
+         [(re-seq ?heading ?body) [[_ ?name ?timing ?raw]]]
+         [(?clean ?raw) ?text]
+         [(com.shc.stars-without-numbers.chapters.shared/label-ident "combat-action" ?name) ?id]
+         [(com.shc.stars-without-numbers.chapters.shared/label-ident "action" ?timing) ?type]]
+       db #"(?ms)^Common Actions in Combat\n(.*?)^Examples of Murder"
+       #"(?ms)^([A-Z][A-Za-z ]+?) (Main|Instant|Move) Action\h*\n(.*?)(?=^[A-Z][A-Za-z ]+? (?:Main|Instant|Move) Action\h*$|\z)"
+       prose))
+
+(comment
+  (combat-action-entries db))
+
+(defn combat-action-abilities
+  "One grant per effect. The owning action supplies its timing, prerequisites and cost."
+  {:query/book :stars-without-number :query/chapter :systems
+   :query/pages [50 50] :query/kind :entities
+   :resource/kind :collection :resource/entity :ability :resource/name "Common Actions in Combat"}
+  [db]
+  (let [items
+        (d/q '[:find (distinct ?entry) .
+               :in [[?id _ _ ?text]] ?ranged ?snap ?speed ?defense
+               :where
+               (or-join [?id ?text ?grants]
+                 (and [(= ?id :combat-action/make-a-melee-attack)]
+                      [(vector (hash-map :ability/type :ability/melee-attack :ability/description ?text
+                                         :shock/minimum-hit-damage? true)) ?grants])
+                 (and [(= ?id :combat-action/make-a-ranged-attack)]
+                      [(re-find ?ranged ?text) [_ ?digits]]
+                      [(parse-long ?digits) ?penalty]
+                      ;; Both restrictions apply only in reach of an enemy armed for melee.
+                      [(vector (hash-map :ability/type :ability/ranged-attack :ability/description ?text
+                                         :melee/trigger :melee/armed-enemy-in-range
+                                         :melee/two-handed-ranged? false
+                                         :melee/one-handed-or-thrown-penalty ?penalty)) ?grants])
+                 (and [(= ?id :combat-action/make-a-snap-attack)]
+                      [(re-find ?snap ?text) [_ ?close ?far ?digits]]
+                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "combat-action" ?close) ?melee]
+                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "combat-action" ?far) ?ranged-id]
+                      [(hash-set ?melee ?ranged-id) ?options]
+                      [(parse-long ?digits) ?penalty]
+                      [(vector (hash-map :ability/type :ability/snap-attack :ability/description ?text
+                                         :attack/options ?options :attack/count 1 :attack/modifier ?penalty
+                                         :attack/simultaneous-snap-attacks? true)) ?grants])
+                 (and [(= ?id :combat-action/total-defense)]
+                      [(re-matches ?defense ?text) [_ _ ?shock ?armor ?digits]]
+                      [(parse-long ?digits) ?bonus]
+                      [(vector (hash-map :ability/type :ability/shock-immunity :ability/description ?shock
+                                         :ability/duration :duration/current-round
+                                         :melee/shock-immunity? true)
+                               (hash-map :ability/type :ability/armor :ability/description ?armor
+                                         :ability/duration :duration/until-next-turn
+                                         :armor/ac-bonus ?bonus)) ?grants])
+                 (and [(= ?id :combat-action/club-up-a-weapon)]
+                      [(vector (hash-map :ability/type :ability/club-up :ability/description ?text
+                                         :club-up/shock? false :club-up/breaks-on-maximum-damage? true
+                                         :club-up/pistol-size :weapon/small :club-up/rifle-size :weapon/medium)) ?grants])
+                 (and [(= ?id :combat-action/run)]
+                      [(re-find ?speed ?text) [_ ?digits]]
+                      [(parse-long ?digits) ?meters]
+                      [(vector (hash-map :ability/type :ability/movement :ability/description ?text
+                                         :movement/meters ?meters :movement/prone-divisor 2
+                                         :movement/rough-terrain-divisor 2 :movement/possible-check :skill/exert)) ?grants])
+                 (and [(= ?id :combat-action/fighting-withdrawal)]
+                      [(vector (hash-map :ability/type :ability/withdrawal :ability/description ?text
+                                         :withdrawal/includes-movement? false :withdrawal/prevents-free-attack? true)) ?grants])
+                 (and [(= ?id :combat-action/use-a-skill)]
+                      [(vector (hash-map :ability/type :ability/skill-check :ability/description ?text
+                                         :combat-action/skill-check? true)) ?grants])
+                 (and [(= ?id :combat-action/ready-or-stow-an-item)]
+                      [(vector (hash-map :ability/type :ability/ready-or-stow :ability/description ?text
+                                         :combat-action/items 1)) ?grants])
+                 (and [(= ?id :combat-action/reload-a-weapon)]
+                      [(vector (hash-map :ability/type :ability/reload :ability/description ?text
+                                         :reload/readied-ammunition? true :reload/arrow-action :action/move)) ?grants])
+                 (and [(= ?id :combat-action/drop-an-item)]
+                      [(vector (hash-map :ability/type :ability/drop :ability/description ?text
+                                         :combat-action/items 1)) ?grants]))
+               [(count ?grants) ?n]
+               [(range ?n) [?i ...]]
+               [(nth ?grants ?i) ?grant]
+               [(inc ?i) ?order]
+               [(get ?grant :ability/type) ?type]
+               [(name ?type) ?label]
+               [(name ?id) ?owner]
+               [(str ?owner "-" ?label) ?slug]
+               [(keyword "ability" ?slug) ?ident]
+               [(assoc ?grant :db/ident ?ident :ability/combat-action ?id :ability/order ?order) ?entry]]
+             (combat-action-entries db)
+             #"enemy armed with a melee weapon within melee range.*?One-handed ranged weapons and thrown weapons.*?([+-]\d+) penalty"
+             #"sacrifice it to (Make a Melee Attack) or (Make a Ranged Attack) against a foe in range.*?([+-]\d+) penalty"
+             #"(\d+) meters" total-defense-pattern)]
+    (when-not (= 12 (count items) (count (set (map :db/ident items))))
+      (throw (ex-info "Incomplete or duplicate combat action abilities" {:ids (mapv :db/ident items)})))
+    (resource #'combat-action-abilities :collection/items items)))
+
+(comment
+  (combat-action-abilities db))
+
 (defn combat-actions
   "Use the individual page 50 entries. Preserve the page 59 timing for dropping an item separately."
   {:query/book :stars-without-number :query/chapter :systems
@@ -712,55 +813,35 @@
   [db]
   (resource #'combat-actions :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in $ ?section ?heading ?clean ?modifier ?speed
+           :in [[?id ?name ?type ?text]] ?definitions ?defense
            :where
-           [_ :PDFTextStripper/getText ?book]
-           [(re-find ?section ?book) [_ ?body]]
-           [(re-seq ?heading ?body) [[_ ?name ?timing ?raw]]]
-           [(?clean ?raw) ?text]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "combat-action" ?name) ?id]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "action" ?timing) ?type]
+           [(q [:find ?owner (distinct ?ref)
+                :in [?ability ...]
+                :where
+                [(get ?ability :ability/combat-action) ?owner]
+                [(get ?ability :db/ident) ?ref]]
+               ?definitions) ?links]
+           [(into {} ?links) ?index]
+           [(get ?index ?id) ?refs]
            (or-join [?id ?text ?facts]
-             (and [(= ?id :combat-action/make-a-melee-attack)]
-                  [(hash-map :combat-action/readied? true :shock/minimum-hit-damage? true) ?facts])
-             (and [(= ?id :combat-action/make-a-ranged-attack)]
-                  [(re-find ?modifier ?text) ?digits]
-                  [(parse-long ?digits) ?penalty]
-                  [(hash-map :combat-action/readied? true :melee/two-handed-ranged? false
-                             :melee/one-handed-or-thrown-penalty ?penalty) ?facts])
+             (and [(contains? #{:combat-action/make-a-melee-attack :combat-action/make-a-ranged-attack
+                                :combat-action/club-up-a-weapon} ?id)]
+                  [(hash-map :combat-action/readied? true) ?facts])
              (and [(= ?id :combat-action/make-a-snap-attack)]
-                  [(re-find ?modifier ?text) ?digits]
-                  [(parse-long ?digits) ?penalty]
-                  [(hash-map :combat-action/spends-main? true :attack/hit-modifier ?penalty
-                             :combat-action/readied? true :attack/simultaneous? true) ?facts])
+                  [(clojure.string/includes? ?text "Main Action impending or available") ?pending]
+                  [(hash-map :combat-action/spends-main? true :combat-action/readied? true
+                             :combat-action/accepts-pending-main? ?pending) ?facts])
              (and [(= ?id :combat-action/total-defense)]
-                  [(re-find ?modifier ?text) ?digits]
-                  [(parse-long ?digits) ?bonus]
-                  [(hash-map :combat-action/spends-main? true :defense/ac-bonus ?bonus
-                             :defense/melee-shock-immunity-rounds 1 :defense/until-next-turn? true) ?facts])
-             (and [(= ?id :combat-action/club-up-a-weapon)]
-                  [(hash-map :club-up/shock? false :club-up/breaks-on-maximum-damage? true
-                             :club-up/pistol-size :weapon/small :club-up/rifle-size :weapon/medium) ?facts])
-             (and [(= ?id :combat-action/run)]
-                  [(re-find ?speed ?text) [_ ?digits]]
-                  [(parse-long ?digits) ?meters]
-                  [(hash-map :movement/meters ?meters :movement/prone-divisor 2
-                             :movement/rough-terrain-divisor 2 :movement/possible-check :skill/exert) ?facts])
-             (and [(= ?id :combat-action/fighting-withdrawal)]
-                  [(hash-map :withdrawal/includes-movement? false :withdrawal/prevents-free-attack? true) ?facts])
-             (and [(= ?id :combat-action/use-a-skill)]
-                  [(hash-map :combat-action/skill-check? true) ?facts])
-             (and [(= ?id :combat-action/ready-or-stow-an-item)]
-                  [(hash-map :combat-action/items 1) ?facts])
-             (and [(= ?id :combat-action/reload-a-weapon)]
-                  [(hash-map :reload/readied-ammunition? true :reload/arrow-action :action/move) ?facts])
+                  [(re-matches ?defense ?text) [_ ?activation _ _ _]]
+                  [(hash-map :combat-action/spends-main? true :combat-action/activation ?activation) ?facts])
              (and [(= ?id :combat-action/drop-an-item)]
-                  [(hash-map :combat-action/summary-action :action/on-turn :source/summary-page 59) ?facts]))
-           [(assoc ?facts :db/ident ?id :combat-action/name ?name
+                  [(hash-map :combat-action/summary-action :action/on-turn :source/summary-page 59) ?facts])
+             (and [(contains? #{:combat-action/run :combat-action/fighting-withdrawal :combat-action/use-a-skill
+                                :combat-action/ready-or-stow-an-item :combat-action/reload-a-weapon} ?id)]
+                  [(hash-map) ?facts]))
+           [(assoc ?facts :db/ident ?id :combat-action/name ?name :combat-action/abilities ?refs
                    :combat-action/type ?type :combat-action/description ?text) ?entry]]
-         db #"(?ms)^Common Actions in Combat\n(.*?)^Examples of Murder"
-         #"(?ms)^([A-Z][A-Za-z ]+?) (Main|Instant|Move) Action\h*\n(.*?)(?=^[A-Z][A-Za-z ]+? (?:Main|Instant|Move) Action\h*$|\z)"
-         prose #"[+-]\d+" #"(\d+) meters")))
+         (combat-action-entries db) (:collection/items (combat-action-abilities db)) total-defense-pattern)))
 
 (comment
   (combat-actions db))
@@ -966,3 +1047,6 @@
 
 (comment
   (attribute-boost-costs db))
+
+(comment
+  (d/close conn))

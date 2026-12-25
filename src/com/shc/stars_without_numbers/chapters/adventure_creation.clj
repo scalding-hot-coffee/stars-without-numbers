@@ -1,19 +1,14 @@
 (ns com.shc.stars-without-numbers.chapters.adventure-creation
-  (:require [clojure.string :as str]
-            [datalevin.core :as d]
+  (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource paragraphs prose dice-table running-head chapter-rules stat-table
+             :refer [resource prose dice-table running-head chapter-rules table cell-value
                      column-rolls linked-rolls]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Adventure Creation
 
@@ -60,13 +55,42 @@
   (experience-award-rules db))
 
 (defn adventure-rewards
+  "Separate wealth comparisons from job offers. Only payouts have a payment period."
   {:query/book :stars-without-number :query/chapter :adventure-creation
    :query/pages [178 178] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :reward}
   [db]
-  (resource #'adventure-rewards
-      (stat-table db :reference ["Reward Type" "Amount"] #"(?m)^(.+?) ([\d,]+(?: million| / day)?)$"
-                  [:reward/type :reward/amount])))
+  (let [rows
+        (d/q '[:find (distinct ?entry) .
+               :in [?section ...] ?header ?row ?wealth ?value
+               :where
+               [(get ?section :section/page) ?page]
+               [(= ?page 178)]
+               [(get ?section :section/paragraphs) ?paragraphs]
+               [(clojure.string/join "\n" ?paragraphs) ?text]
+               [(re-find ?header ?text) [_ ?body]]
+               [(re-seq ?row ?body) [[_ ?type ?amount ?digits ?unit]]]
+               [(?value ?amount) ?original]
+               [(?value ?digits) ?number]
+               [(get {"" [1 :lump-sum] " million" [1000000 :lump-sum] " / day" [1 :day]}
+                     ?unit) [?factor ?period]]
+               [(* ?number ?factor) ?credits]
+               (or-join [?type ?period ?wealth ?facts]
+                 (and [(re-find ?wealth ?type)]
+                      [(hash-map :reward/kind :wealth) ?facts])
+                 (and [(not (re-find ?wealth ?type))]
+                      [(hash-map :reward/kind :payout :reward/period ?period) ?facts]))
+               [(assoc ?facts :reward/type ?type :reward/amount ?original
+                       :reward/printed-amount ?amount :reward/credits ?credits) ?entry]]
+             (:sections/items (adventure-creation-rules db))
+             #"(?s)Reward Type Amount\n(.*)"
+             #"(?m)^(.+?) (([\d,]+)((?: million| / day)?))$"
+             #"^A lot of money to | funds$" cell-value)]
+    (when-not (= 16 (count rows))
+      (throw (ex-info "Incomplete adventure rewards" {:count (count rows)})))
+    (resource #'adventure-rewards
+              (assoc (table :reference ["Reward Type" "Amount"] rows)
+                     :table/fields [:reward/type :reward/amount]))))
 
 (comment
   (adventure-rewards db))
@@ -243,3 +267,6 @@
 
 (comment
   (loot-advancement-rules db))
+
+(comment
+  (d/close conn))

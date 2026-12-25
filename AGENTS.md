@@ -5,7 +5,7 @@
 - Keep one public function per book subsection in its defining `chapters.<chapter>` namespace. Each discoverable query takes `[db]`. Tag its var with `:query/book`, `:query/chapter`, `:query/kind` and inclusive printed `:query/pages` where available. Navigation helpers take zero-based PDF indexes.
 - Keep the connection and db setup in a top-level `comment` and a runnable invocation immediately below each query. Use `query-vars` to discover queries.
 - Keep book discovery, navigation and existing call aliases in `chapters.clj`. Require each new chapter there and add it to `chapter-namespaces`. New subsection functions are discovered automatically. Keep common PDF and table helpers in `chapters.shared`. Avoid dependencies between chapters when their results can be joined by reference.
-- Use `(ch/query-symbols {})` for qualified names carrying Var metadata and `(ch/query-vars {})` for callable Vars. Both take the same metadata filters. Test uniqueness, symbol resolution and unchanged output after moving code. Keep short resource query names unique throughout the book.
+- Use `(ch/query-symbols {})` for qualified names carrying Var metadata and `(ch/query-vars {})` for callable Vars. Both take the same metadata filters. Test uniqueness, symbol resolution and unchanged output after moving code. Store the defining Var's qualified symbol with `(symbol query)` in `:resource/query`. Check that it resolves to the same Var after an EDN round trip and database reopen.
 - When prose and a table use different headings, preserve both and scope corrections to that subsection. Check a one-to-many heading such as Drive upgrades against each original catalog row.
 - Write the joins, filtering, grouping and extraction in visible Datalevin Datalog. Different books can require different queries for equivalent entities. Keep their namespaced fields compatible. Derive names and labels from the source when possible.
 - Aim for one substantial `d/q` per subsection. Keep joins, branching, aggregation and record construction together. Use `or-join` and nested `q` where appropriate. Share a query literal when multiple sections need the same relation. Existing subsection results may supply inputs when that avoids duplicating PDF extraction.
@@ -57,10 +57,81 @@ Store the facts a Datalog query needs to answer a game question. Use plain EDN v
 
 - Prefer facts at their printed scope. Preserve the source text. Use separate queries when different sections supply the options, costs or exceptions. Share a definition only when its meaning and constraints match.
 - Separate the candidates printed in the book from the choices legal for a particular character. Record how many may be selected. Never count every candidate as a grant.
-- For example, `focus-skill-bonuses` joins `foci` to the skill catalogs. Its creation reference resolves to the ordinary skill receipts. Its advancement reference resolves to `focus-advancement-rules` on page 57. The same named bonus has different values in these contexts.
+- For example, `focus-benefits` joins the printed bonus sentences to the skill catalogs. Its creation reference resolves to the ordinary skill receipts. Its advancement reference resolves to `focus-advancement-rules` on page 57. The same named bonus has different values in these contexts.
 - Test an actual Datalog question with the returned data, including the book's examples when possible. See the Sniper and Gunslinger example in the chapter tests. Check that the complete result still round-trips through EDN.
 - Use full and partial class IDs consistently across abilities and focus eligibility. Keep Adventurer's base profile separate from its two selected partials. Test cumulative benefits at their thresholds.
-- For focus benefits, preserve the printed level text, use the focus ID and level as the join keys, and keep the skill bonus in its own query. Apply class restrictions at the character query. Unique Gift has no numbered level. Preserve the distinction between selection restrictions and limits on using a benefit.
+- For focus benefits, preserve the printed level text, use the focus ID and level to group abilities, and return bonus skills in the same collection as other grants. Apply class restrictions at the character query. Unique Gift has no numbered level. Preserve the distinction between selection restrictions and limits on using a benefit.
+
+## Individual rules within a section
+
+When a section lists independently usable rules, extract one entity per rule.
+Use the printed bullets first. In a paragraph split only at a separate grant,
+keeping examples, conditions, exclusions and alternate uses with their rule.
+Preserve the description and position. Give the entity a stable identity
+based on its subject and meaning. A change in ordering should leave IDs intact.
+Share a definition only if wording, scope and conditions can all be preserved.
+Use common attributes for common mechanics across different classes.
+
+For example, the first extraction of Warrior stored the whole section under
+`:class/abilities {"Class Abilities" "..."}`. The next put every mechanic on
+one class-wide record. Both made it hard to tell which rule was limited to
+once per scene. The current query separates the grants.
+
+```clojure
+;; Excerpt from classes
+{:db/ident :class/warrior
+ :class/abilities #{:ability/warrior-focus :ability/warrior-combat-luck
+                    :ability/warrior-hit-points}}
+
+;; Excerpt from class-abilities. Keep both alternatives on one shared use.
+{:db/ident :ability/warrior-combat-luck
+ :ability/class :class/warrior
+ :ability/order 2
+ :ability/type :ability/combat-luck
+ :ability/uses-per-scene 1
+ :ability/negate-hit? true
+ :ability/convert-miss? true}
+```
+
+Store order on the entity when a direct reference set is used. Sort on
+`:ability/order` for display. Keep the three partial profiles separate from
+Adventurer. Only the chosen two contribute abilities.
+
+### Linking printed rows to definitions
+
+- Keep the source table and its detailed profiles discoverable separately. For example, a page 9 row retains its name and short description and adds `:background/ref :background/worker`. The profile carries `:db/ident :background/worker` and the full text. A name match across unrelated domains proves nothing.
+- A skill roll used to contain only `:skill/name "Pilot"` and `:table/action :training/pilot-0`. Add `:skill/ref :skill/pilot` when the row identifies one skill. The action defines the starting level. Keep choices and upgrades open until the character is known.
+- For a stat table with a unique first column, use the shared `:reference [attribute domain]` option. Strip the incoming link when constructing the definition. Test each row against its own definition, including all original fields. Register links in `resources/reference-attributes` and test real joins in a reopened edition.
+- Preserve quantity, units, selected technology and printed order on package entries. Use the catalog for damage, capacity and variant stats. Give numeric variant fields their own keys when printed columns contain mixed types such as "0/4". Check that a package can join directly on the numeric level.
+- Model choices as grants on the owner. Adventurer has one ability with a pick count and refs to the options. Only the selected options confer their abilities. Keep a printed total separate from the base value used with additive grants.
+
+### Focus abilities
+
+The original queries produced a record per level plus a separate catalog of
+skill bonuses. That made a level look like a single rule and put two copies
+of its identity in different namespaces. Use one `:resource/entity :ability`
+contract for class and focus queries. Keep the printed level in `:focus/levels`.
+Follow `:focus/abilities` and sort by `:ability/level`, then `:ability/order`.
+Use the owner, level and semantic type for stable IDs. Keep order independent.
+
+For example, Gunslinger level 2 produces two ability records. Excerpts follow.
+
+```clojure
+[{:db/ident :ability/gunslinger-2-reload
+  :ability/focus :focus/gunslinger :ability/level 2 :ability/order 1
+  :ability/type :ability/reload :ability/uses-per-round 1}
+ {:db/ident :ability/gunslinger-2-miss-damage
+  :ability/focus :focus/gunslinger :ability/level 2 :ability/order 2
+  :ability/type :ability/miss-damage :miss/damage "1d4"}]
+```
+
+Keep limits on the specific grant they constrain. A focus-wide restriction,
+such as Armsman and Gunslinger on thrown weapons, belongs on the focus.
+A bonus skill is another ability. Check `:ability/skill-picks` before granting
+anything from `:ability/eligible-skills`. Shocking Assault offers one choice
+between Punch and Stab. Preserve references to both creation and advancement
+rules. Test the absence of bonus skills too, both directions of the links,
+and that ordered descriptions reproduce every printed level.
 
 ## Action references
 
@@ -68,7 +139,7 @@ Store the facts a Datalog query needs to answer a game question. Use plain EDN v
 - Before modeling a table, inventory its distinct outcomes and check them against the printed rules. Separate descriptive text from actions. Preserve the printed label, source and every roll, including repeated outcomes. Flag ambiguous labels for review.
 - Give each distinct option a stable, namespaced `:db/ident`. Share a definition when the meaning and constraints agree. Identical wording across books can have different effects. Store behavior, parameters and eligible choices on the definition. Reference existing skills, groups and rules instead of copying them onto rows.
 - Keep character state out of extraction. Resolve choices, limits and repeat effects when applying the action. Keep joins visible in Datalog.
-- Keep `:table/result` textual. Put a keyword in `:table/action` and define the corresponding `:db/ident` once in a discoverable `:resource/entity :action` collection. Use the existing name field when a row already has one. A group of grants can have ordered references, such as `:background/quick-actions`. Preserve order when designing the future transaction schema.
+- Keep `:table/result` textual. Put a keyword in `:table/action` and define the corresponding `:db/ident` once in a discoverable `:resource/entity :action` collection. Use the existing name field when a row already has one. A group of grants can have ordered references, such as `:background/quick-actions`. Use an ordered vector of maps such as `[{:action/ref :training/work-0}]` so the transaction retains both position and a real ref.
 - Use `label-ident` only where normalization is unique within a domain. Check for collisions, missing definitions, lost printed text, changed roll coverage and unknown choices. Only normalize labels with verified mechanics. Leave unrelated prose alone.
 
 ### SWN examples
@@ -86,7 +157,7 @@ The Free Edition has 280 Growth and Learning rows with 24 distinct outcomes. A r
 
 - Resolve attribute groups and limits through `attribute-growth-rules`. A +2 can go to one eligible attribute or be divided between two. Torching reuses the six attributes, with its own permanent-loss rule and threshold.
 - Named gains and choices use `:action/skills` for the set of eligible skill refs. Select one. A third receipt allows a replacement below level 1. Any Skill excludes psychic skills and cannot be picked directly on Learning. Keep page 27's level-0 prerequisite for bonus roll 20 distinct from an ordinary gain.
-- Quick skills already include the free skill. Worker lists Work-0 last. Keep Psychic Skill repeat effects on the page 26 table. Check the context before sharing effects, especially for foci gained during advancement.
+- Quick skills already include the free skill. Worker lists Work-0 last. Follow `:psychic/selection` from page 26 to the Psychic bonus skill grant for repeat effects. Check the context before sharing effects, especially for foci gained during advancement.
 
 The following join runs over returned EDN with the REPL's `db` value. Keep it covered by the chapter tests.
 
@@ -133,7 +204,7 @@ This is a portable REPL example using one real row from page 42 of SWN.
 It runs without the SWN database. Use the equivalent subsection in this game
 and keep its book and page identifiers. Production queries still take `[db]`.
 
-In this project, compare `(core-techniques db)` and `(core-technique-levels db)` directly. The production query joins through `:technique-level/technique` and `:db/ident`. Page 42 uses meters, kilometers and planetary reach. Never give the latter an arbitrary distance.
+In this project, compare `(core-techniques db)` and `(core-technique-levels db)` directly. The intermediate query uses `:technique-level/technique`. In the published database join through `:ability/technique` and `:db/ident`. Page 42 uses meters, kilometers and planetary reach. Never give the latter an arbitrary distance.
 
 ### 1. Capture the text
 
@@ -208,6 +279,121 @@ skills. Document a new example whenever a new kind of exception requires it.
 - When a footnote changes a cell, preserve the raw value and show a before-and-after query. See the page 67 Musket example. Test that projecting every enriched record back onto its original fields reproduces the source rows and count.
 - When sources disagree, keep the readings with their page numbers. The page 50 Drop an Item action and the page 59 summary are an example. Let a future consumer choose a ruling.
 - Exercise joins against actual subsection results. The Telepathic Assault test follows a save reference from Psionics to Systems. An unresolved reference should fail a test.
+
+## Review a chapter after extraction
+
+Use the [cross-chapter audit](docs/chapter-audit.md) for examples and the
+identity scan. Keep the following checks when applying this workflow to
+another game.
+
+1. **Load in two orders.** Try a fresh JVM and a scratch REPL where just
+   the chapter's `ns` form has run. Load the index and its dependents. A
+   loaded namespace can still lack its query Vars. Run the setup form and
+   examples inside their defining namespaces. Keep cleanup at the end.
+   When removing a query, check the chapter index, compatibility Vars,
+   consumers, docs, and a warm REPL. Reloading a file can leave a retired
+   Var discoverable. Compare qualified symbols and result keys.
+2. **Read the whole entry.** Check the introduction, headings, level text,
+   notes and exceptions before assigning scope. Armsman and Gunslinger
+   restrict combined use with thrown weapons across the focus. Reload
+   frequency belongs only to the reload grant. Test an unaffected sibling.
+3. **Distinguish grants from choices.** Ask whether a character gets both
+   effects, picks one, pays an alternative cost, or gets a later upgrade.
+   Give independent grants separate identities. Keep a common trigger, cost
+   or usage limit on its owner. Keep alternatives and their distinct costs
+   under that owner. A replacement value and a cumulative increase need
+   different tests. Do not infer grant boundaries from punctuation alone.
+4. **Preserve the source.** Retain complete text and printed order. Check
+   that the ordered descriptions reconstruct the source, with any whitespace
+   normalization explicit. Test each level, missing levels, and the case where
+   no skill is granted. Compare both the IDs per owner and the overall counts.
+5. **Verify stored references.** Inspect the schema after reopening. Check
+   actual joins from the owner to the grant and from the grant to its target.
+   Scan keyword values matching known IDs and review exclusions explicitly.
+   Lists with meaningful order, units and category tags require separate
+   treatment. Before changing keyword storage to a ref, test the existing
+   database and a clean build. A populated keyword attribute cannot simply
+   be reinterpreted as an entity ID.
+6. **Keep exports portable.** Publish the clean vector from `resources/extract`
+   or use `db/build-resources!`. The combined graph includes `:swn/derived`
+   on owned entities. Reading it back with `schema/read-tree` alone leaks
+   that marker into the exported EDN. Compare the reopened standalone
+   edition to fresh extraction, check for zero ownership markers, and
+   verify the source graph survives a refresh. Never republish a snapshot
+   from an unverified readback.
+
+## Check the unit of a rule before extracting it
+
+- Start from a question a stored query must answer. For Total Defense, the
+  action pays once. The AC bonus and Shock immunity expire at different
+  times. Keep the activation on the action, preserve its printed description
+  and link two grants with their own durations. Use the same ordered
+  `:ability` shape for other chapters. Give each grant one owner reference
+  and a stable ID. Preserve prerequisites such as a maintained technique
+  even when an optional benefit has no extra cost.
+- Ask whether effects stack, replace a previous value, or are alternatives.
+  Test a cumulative total and a replacement bonus separately. Keep mutually
+  exclusive costs and outcomes together on the option. Keep shared limits
+  on the enclosing rule. Test both eligible and excluded users and items.
+- Keep separate rolls independent. On a printed poison row, the roll
+  selects a cell in one column. Joining the three columns on roll number
+  would invent a relationship. Likewise retain the stage, condition and
+  consequence of each check when a procedure repeats.
+- For inventories, link each occurrence to a canonical catalog definition.
+  Count installed units separately from ammunition and cargo. Test plural
+  names, aliases, explicit absence, base equipment and commas inside numbers.
+  A holding needs an owner link even when its display name is already present.
+- Preserve original amounts alongside numeric values, including scale,
+  period and meaning. For prose options keep the complete prompt, category
+  and order. Review all ambiguous punctuation and test reconstruction.
+  A narrative suggestion does not grant anything to a character.
+- Check the stored shape before writing Datalog against derived data.
+  A set of declared ID references such as `:combat-action/abilities`
+  joins directly to each definition. A nested collection of inline maps
+  uses a container. Follow `[?ship :ship/loadout ?container]` then
+  `[?container :schema/items ?installation]` before querying the component.
+  Test the result count after reopening to catch silent empty joins.
+- On a schema upgrade, exercise a populated previous edition and a clean
+  one. Reject unrelated data before writes. Verify rollback of schema and
+  facts on a forced failure. Test both ends of actual stored joins and
+  compare the counts with the source rows.
+
+## Publish a mechanic once
+
+Run `(ch/query-vars {})` for the edition. Mark a reusable source projection
+with `:query/intermediate? true` if a later query consumes all of its
+mechanics. It stays callable and inspectable with
+`(ch/query-symbols {:query/intermediate? true})`. Preserve the original
+text on the owning record. Keep one authoritative grant per independent
+effect and follow that grant from other views. A summary can duplicate
+an effect even when all identities and refs are valid.
+
+For example, Psychic Refinement at levels 1 and 3 used to publish
+`:psychic/effort-bonus 1` on both the intermediate level and the grant.
+Publishing just the two grants lets a level-3 query return 2. Include
+`:with ?grant` when summing equal bonuses so Datalog keeps both sources.
+By contrast, the +3 psionic save bonus supersedes the +2 bonus.
+
+- Use `:ability/action` for direct activation and `:ability/duration` for
+  effect duration. An extra action, a conditional exception or an owner's
+  toggle can have different timing. Keep the condition with that fact.
+- Use `:armor/base-ac` for a base and `:armor/ac-bonus` for an addition.
+  Filter for applicable abilities before combining bonuses. Respect
+  target restrictions such as primitive melee weapons for Dermal Armor.
+- Keep activation costs on one record. For example, Holistic Optimization
+  has one activation and two dependent effects linked by
+  `:ability/requires-ability`. For alternatives test each condition and
+  ensure resolving one outcome does not confer the others.
+- Optional upgrades use `:ability/optional?`, `:ability/minimum-tl`
+  and `:ability/cost-multiplier` when the book specifies those terms.
+  Test the standard version, the upgrade, and the case where it is
+  available but was never purchased. Keep designation requirements with
+  each applicable grant.
+- Ask game questions against the reopened edition. The examples in
+  `game_questions_test.clj` and `psionic_abilities_test.clj` use Datalog
+  directly. Include negative cases, branch boundaries and aggregates.
+  Use source totals and text reconstruction to catch missing records.
+  Use gameplay questions to catch legal joins that give the wrong result.
 
 ## Verification
 

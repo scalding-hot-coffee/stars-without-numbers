@@ -1,18 +1,13 @@
 (ns com.shc.stars-without-numbers.chapters.equipment-and-vehicles
-  (:require [clojure.string :as str]
-            [datalevin.core :as d]
+  (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource paragraphs prose table cell-value chapter-rules stat-table]]))
+             :refer [resource prose table cell-value chapter-rules stat-table]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Equipment and Vehicles
 
@@ -157,7 +152,8 @@
                [(?value ?price) ?cost]
                [(parse-long ?weight) ?enc]
                [(parse-long ?tech) ?tl]
-               [(hash-map :armor/name ?name :armor/category ?type :armor/ac ?ac
+               [(com.shc.stars-without-numbers.chapters.shared/label-ident "armor" ?name) ?id]
+               [(hash-map :armor/ref ?id :armor/name ?name :armor/category ?type :armor/ac ?ac
                           :armor/cost ?cost :armor/enc ?enc :armor/tl ?tl) ?entry]]
              db #"(?ms)^Armor Type Armor Class Cost Enc. Tech Level\n(.*?)^66•"
              #"(?ms)^(\w+ Armor)\n(.*?)(?=^\w+ Armor$|\z)"
@@ -165,6 +161,57 @@
 
 (comment
   (armor-items db))
+
+(defn armor-effects
+  "Shield and Force Pavis share the shield rules. Primitive suits have only a category description."
+  {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
+   :query/pages [64 65] :query/kind :entities
+   :resource/kind :collection :resource/entity :armor :resource/name "Armor Type"}
+  [db]
+  (resource #'armor-effects :collection/items
+    (d/q '[:find (distinct ?entry) .
+           :in [?row ...] [?section ...] ?article ?shield
+           :where
+           [(get ?row :armor/ref) ?id]
+           [(get ?row :armor/name) ?name]
+           [(get ?row :armor/category) ?category]
+           [(get ?section :section/title) ?title]
+           [(contains? #{"Common Armor Varieties" "Types of Armor" "Armor"} ?title)]
+           [(get ?section :section/page) ?page]
+           [(get ?section :section/paragraphs) ?paragraphs]
+           (or-join [?row ?category ?name ?title ?paragraphs ?article ?shield ?description ?facts]
+             (and [(contains? #{"Shield" "Force Pavis"} ?name)]
+                  [(= ?title "Common Armor Varieties")]
+                  [(take 3 ?paragraphs) ?rules]
+                  [(clojure.string/join " " ?rules) ?description]
+                  [(get ?row :armor/ac) ?printed]
+                  [(re-matches ?shield ?printed) [_ ?base ?bonus]]
+                  [(parse-long ?base) ?ac]
+                  [(parse-long ?bonus) ?modifier]
+                  [(hash-map :shield/base-ac ?ac :shield/ac-bonus ?modifier
+                             :shield/free-hands 1 :shield/ignored-shock-per-round 1) ?facts])
+             (and [(= ?category "Primitive Armor")] [(not= ?name "Shield")]
+                  [(= ?title "Types of Armor")]
+                  [(identity ?paragraphs) [?description ...]]
+                  [(clojure.string/starts-with? ?description "Primitive armor ")]
+                  [(hash-map :armor/category-description? true) ?facts])
+             (and [(contains? #{"Common Armor Varieties" "Armor"} ?title)]
+                  [(not= ?category "Primitive Armor")] [(not= ?name "Force Pavis")]
+                  [(identity ?paragraphs) [?description ...]]
+                  [(clojure.string/replace ?description ?article "") ?start]
+                  [(clojure.string/lower-case ?start) ?line]
+                  [(clojure.string/lower-case ?name) ?label]
+                  [(clojure.string/starts-with? ?line ?label)]
+                  [(not (re-find (re-pattern " [0-9]+ [0-9,]+ [0-9]+ [0-9]+$") ?description))]
+                  [(identity {}) ?facts]))
+           [(dissoc ?row :armor/ref) ?stats]
+           [(merge ?stats ?facts) ?armor]
+           [(assoc ?armor :db/ident ?id :section/page ?page :armor/description ?description) ?entry]]
+         (:table/rows (armor-items db)) (:sections/items (equipment-and-vehicles-rules db))
+         #"^(?:An? |The )?“?" #"(\d+)/\+(\d+) bonus")))
+
+(comment
+  (armor-effects db))
 
 (defn ranged-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -174,22 +221,49 @@
   (resource #'ranged-weapons
       (stat-table db :reference ["Ranged Weapon" "Dmg." "Range" "Cost" "Magazine" "Attr." "Enc" "TL"]
                   #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\w+) (\d+) (\d+)\h*$"
-                  [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/attribute :weapon/enc :weapon/tl])))
+                  [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/attribute :weapon/enc :weapon/tl]
+                  :reference [:weapon/ref "weapon"])))
 
 (comment
   (ranged-weapons db))
 
+(defn- weapon-descriptions
+  "Some printed paragraphs cover several weapons. The melee sizes apply to both tech levels."
+  [rows sections]
+  (d/q '[:find ?row ?page ?description
+         :in [?row ...] [?section ...] ?size ?aliases
+         :where
+         [(get ?section :section/page) ?page]
+         [(<= 66 ?page)] [(<= ?page 69)]
+         [(get ?section :section/paragraphs) [?description ...]]
+         [(clojure.string/lower-case ?description) ?text]
+         [(get ?row :weapon/name) ?label]
+         [(clojure.string/lower-case ?label) ?name]
+         [(clojure.string/replace ?name ?size " ") ?generic]
+         [(str ?generic "s ") ?plural]
+         [(get ?aliases ?name ?plural) ?prefix]
+         [(clojure.string/starts-with? ?text ?prefix)]]
+       rows sections #" (?:primitive|advanced) "
+       {"primitive bow" "bows " "advanced bow" "bows " "conversion bow" "bows "
+        "grenade" "grenade users " "musket" "crude pistols and muskets "
+        "semi-auto pistol" "semi-automatic pistols "
+        "mag rifle" "mag weaponry " "mag pistol" "mag weaponry " "spike thrower" "mag weaponry "
+        "laser rifle" "laser pistols and laser rifles " "plasma projector" "thermal pistols "}))
+
+(comment
+  (weapon-descriptions (:table/rows (ranged-weapons db)) (:sections/items (equipment-and-vehicles-rules db))))
+
 (defn ranged-weapon-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
-   :query/pages [67 67] :query/kind :entities
+   :query/pages [66 67] :query/kind :entities
    :resource/kind :collection :resource/entity :weapon :resource/name "Ranged Weapon"}
   [db]
   (resource #'ranged-weapon-effects :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?row ...] ?ranges ?damage ?number
+           :in [[?catalog-row ?page ?description]] ?ranges ?damage ?number
            :where
-           [(get ?row :weapon/name) ?name]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "weapon" ?name) ?id]
+           [(get ?catalog-row :weapon/ref) ?id]
+           [(dissoc ?catalog-row :weapon/ref) ?row]
            [(get ?row :weapon/range) ?range]
            [(re-matches ?ranges ?range) [_ ?short ?long]]
            [(?number ?short) ?normal]
@@ -203,9 +277,12 @@
                   [(assoc ?row :magazine/rounds 1 :reload/main-actions 2) ?weapon])
              (and [(number? ?magazine)] [(assoc ?row :magazine/rounds ?magazine) ?weapon])
              (and [(= ?magazine "N/A")] [(identity ?row) ?weapon]))
-           [(assoc ?weapon :db/ident ?id :range/normal-meters ?normal :range/maximum-meters ?maximum
+           [(assoc ?weapon :db/ident ?id :section/page ?page :weapon/description ?description
+                   :range/normal-meters ?normal :range/maximum-meters ?maximum
                    :damage/dice ?dice :weapon/burst? ?enabled) ?entry]]
-         (:table/rows (ranged-weapons db)) #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([*]?)" cell-value)))
+         (weapon-descriptions (:table/rows (ranged-weapons db))
+                              (:sections/items (equipment-and-vehicles-rules db)))
+         #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([*]?)" cell-value)))
 
 (comment
   (ranged-weapon-effects db))
@@ -218,7 +295,8 @@
   (resource #'melee-weapons
       (stat-table db :reference ["Weapon" "Damage" "Shock" "Attribute" "Cost" "Enc." "TL"]
                   #"(?m)^(.+?) (\dd\S+) (.+) (Str(?:/Dex)?) (\S+) (\S+) (\S+)\h*$"
-                  [:weapon/name :weapon/damage :weapon/shock :weapon/attribute :weapon/cost :weapon/enc :weapon/tl])))
+                  [:weapon/name :weapon/damage :weapon/shock :weapon/attribute :weapon/cost :weapon/enc :weapon/tl]
+                  :reference [:weapon/ref "weapon"])))
 
 (comment
   (melee-weapons db))
@@ -230,10 +308,10 @@
   [db]
   (resource #'melee-weapon-effects :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?row ...] ?pattern
+           :in [[?catalog-row ?page ?description]] ?pattern
            :where
-           [(get ?row :weapon/name) ?name]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "weapon" ?name) ?id]
+           [(get ?catalog-row :weapon/ref) ?id]
+           [(dissoc ?catalog-row :weapon/ref) ?row]
            [(get ?row :weapon/attribute) ?attribute]
            [(get ?row :weapon/shock) ?shock]
            (or-join [?attribute ?options]
@@ -247,8 +325,11 @@
                   [(hash-map :shock/applies? true :shock/damage ?damage :shock/maximum-ac ?limit) ?facts]))
            [(merge ?row ?facts) ?weapon]
            [(get ?row :weapon/damage) ?dice]
-           [(assoc ?weapon :db/ident ?id :weapon/attributes ?options :damage/dice ?dice) ?entry]]
-         (:table/rows (melee-weapons db)) #"(\d+) points?/AC (\d+)")))
+           [(assoc ?weapon :db/ident ?id :section/page ?page :weapon/description ?description
+                   :weapon/attributes ?options :damage/dice ?dice) ?entry]]
+         (weapon-descriptions (:table/rows (melee-weapons db))
+                              (:sections/items (equipment-and-vehicles-rules db)))
+         #"(\d+) points?/AC (\d+)")))
 
 (comment
   (melee-weapon-effects db))
@@ -261,7 +342,8 @@
   (resource #'heavy-weapons
       (stat-table db :reference ["Heavy Weapon" "Dmg." "Range" "Cost" "Mag" "Enc." "Attr." "TL"]
                   #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\S+) (\S+) (\d+)\h*$"
-                  [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/enc :weapon/attribute :weapon/tl])))
+                  [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/enc :weapon/attribute :weapon/tl]
+                  :reference [:weapon/ref "weapon"])))
 
 (comment
   (heavy-weapons db))
@@ -273,10 +355,10 @@
   [db]
   (resource #'heavy-weapon-effects :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?row ...] ?ranges ?damage ?number
+           :in [[?catalog-row ?page ?description]] ?ranges ?damage ?number
            :where
-           [(get ?row :weapon/name) ?name]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "weapon" ?name) ?id]
+           [(get ?catalog-row :weapon/ref) ?id]
+           [(dissoc ?catalog-row :weapon/ref) ?row]
            [(get ?row :weapon/range) ?range]
            [(re-matches ?ranges ?range) [_ ?short ?long]]
            [(?number ?short) ?normal]
@@ -284,9 +366,12 @@
            [(get ?row :weapon/damage) ?raw]
            [(re-matches ?damage ?raw) [_ ?dice ?flag]]
            [(= ?flag "#") ?enabled]
-           [(assoc ?row :db/ident ?id :range/normal-meters ?normal :range/maximum-meters ?maximum
+           [(assoc ?row :db/ident ?id :section/page ?page :weapon/description ?description
+                   :range/normal-meters ?normal :range/maximum-meters ?maximum
                    :damage/dice ?dice :weapon/suppress? ?enabled) ?entry]]
-         (:table/rows (heavy-weapons db)) #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([#]?)" cell-value)))
+         (weapon-descriptions (:table/rows (heavy-weapons db))
+                              (:sections/items (equipment-and-vehicles-rules db)))
+         #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([#]?)" cell-value)))
 
 (comment
   (heavy-weapon-effects db))
@@ -313,7 +398,9 @@
                    [(?value ?price) ?cost]
                    [(?value ?weight) ?enc]
                    [(?value ?tech) ?tl]
-                   [(hash-map :equipment/category ?category :equipment/name ?name
+                   [(get {"Pharmaceuticals" "pharmaceutical"} ?category "equipment") ?domain]
+                   [(com.shc.stars-without-numbers.chapters.shared/label-ident ?domain ?name) ?id]
+                   [(hash-map :equipment/ref ?id :equipment/category ?category :equipment/name ?name
                               :equipment/cost ?cost :equipment/enc ?enc :equipment/tl ?tl) ?entry]]
                  db #"(?ms)^70• General Equipment(.*?)^General Equipment •71"
                  #"(?m)^([A-Za-z ]+) (Cost(?:/Dose)?) Enc\. TL\n((?:.+ [\d/]+\n)+)"
@@ -322,6 +409,83 @@
 
 (comment
   (general-equipment db))
+
+(defn equipment-effects
+  "Non-pharmaceutical catalog definitions. Paired tech levels share one printed description.
+   The nine drugs have their own definitions in pharmaceutical-effects."
+  {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
+   :query/pages [70 76] :query/kind :entities
+   :resource/kind :collection :resource/entity :equipment :resource/name "General Equipment"}
+  [db]
+  (resource #'equipment-effects :collection/items
+    (d/q '[:find (distinct ?entry) .
+           :in [?table ...] ?sections ?pattern ?aliases ?separator ?value
+           :where
+           [(get ?table :table/name) ?category]
+           [(not= ?category "Pharmaceuticals")]
+           [(get ?table :table/rows) [?row ...]]
+           [(get ?row :equipment/ref) ?id]
+           [(get ?row :equipment/name) ?name]
+           [(get ?aliases ?name ?name) ?label]
+           ;; Page 76 resumes the scanner after the Local Brands sidebar.
+           [(q [:find ?printed-page ?printed-heading ?prose
+                :in [?section ...] ?heading-pattern
+                :where
+                [(get ?section :section/page) ?printed-page]
+                [(<= 71 ?printed-page)] [(<= ?printed-page 76)]
+                [(get ?section :section/paragraphs) ?paragraphs]
+                [(clojure.string/join " " ?paragraphs) ?text]
+                [(re-seq ?heading-pattern ?text) [[_ ?printed-heading ?prose]]]]
+               ?sections ?pattern) [[?page ?heading ?body]]]
+           [(= ?label ?heading)]
+           (or-join [?name ?body ?sections ?description]
+             (and [(= ?name "Survey scanner")]
+                  [(identity ?sections) [?sidebar ...]]
+                  [(get ?sidebar :section/page) ?next-page]
+                  [(= ?next-page 76)]
+                  [(get ?sidebar :section/paragraphs) [?end ...]]
+                  [(clojure.string/starts-with? ?end "amount of audio.")]
+                  [(str ?body " " ?end) ?description])
+             (and [(not= ?name "Survey scanner")] [(identity ?body) ?description]))
+           [(dissoc ?row :equipment/ref) ?stats]
+           [(get ?stats :equipment/tl) ?tl]
+           (or-join [?stats ?tl ?separator ?value ?gear]
+             (and [(number? ?tl)] [(identity ?stats) ?gear])
+             (and [(string? ?tl)]
+                  [(clojure.string/split ?tl ?separator) ?levels]
+                  [(get ?stats :equipment/cost) ?prices]
+                  [(clojure.string/split ?prices ?separator) ?costs]
+                  [(get ?stats :equipment/enc) ?enc]
+                  [(str ?enc) ?printed]
+                  [(clojure.string/split ?printed ?separator) ?weights]
+                  [(q [:find (distinct ?variant) .
+                       :in ?technologies ?amounts ?encumbrances ?number
+                       :where
+                       [(count ?technologies) ?n]
+                       [(range ?n) [?i ...]]
+                       [(nth ?technologies ?i) ?tech]
+                       [(parse-long ?tech) ?level]
+                       [(nth ?amounts ?i) ?price]
+                       [(?number ?price) ?cost]
+                       [(first ?encumbrances) ?shared]
+                       [(get ?encumbrances ?i ?shared) ?weight]
+                       [(?number ?weight) ?load]
+                       [(hash-map :variant/tl ?level :variant/cost ?cost :variant/enc ?load) ?variant]]
+                      ?levels ?costs ?weights ?value) ?variants]
+                  [(assoc ?stats :equipment/variants ?variants) ?gear]))
+           [(assoc ?gear :db/ident ?id :section/page ?page :equipment/heading ?heading
+                   :equipment/description ?description) ?entry]]
+         (:table/tables (general-equipment db)) (:sections/items (equipment-and-vehicles-rules db))
+         #"([A-Z][a-zA-Z, -]+): (.*?)(?= [A-Z][a-zA-Z, -]+: |\z)"
+         {"Ammo, 20 rounds" "Ammunition" "Ammo, missile" "Ammunition, missile"
+          "Power cell, type A" "Power cells" "Power cell, type B" "Power cells"
+          "Field radio" "Field Radio" "Tailored antiallergens" "Tailored Antiallergens"
+          "Toolkit/Postech" "Toolkits" "Toolkit/Pretech" "Toolkits"
+          "Rations, 1 day" "Rations" "Rope, 20 meters" "Rope"}
+         #"/" cell-value)))
+
+(comment
+  (equipment-effects db))
 
 (defn lifestyle-costs
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -368,7 +532,8 @@
   (resource #'vehicles
       (stat-table db :reference ["Vehicle" "Cost" "Speed" "Armor" "HP" "Crew" "Tonnage" "TL"]
                   #"(?m)^(.+) ([\d,]+) (\d+) (\S+) (\d+) (\d+) (\d+) (\d+)\h*$"
-                  [:vehicle/name :vehicle/cost :vehicle/speed :vehicle/armor :vehicle/hp :vehicle/crew :vehicle/tonnage :vehicle/tl])))
+                  [:vehicle/name :vehicle/cost :vehicle/speed :vehicle/armor :vehicle/hp :vehicle/crew :vehicle/tonnage :vehicle/tl]
+                  :reference [:db/ident "vehicle"])))
 
 (comment
   (vehicles db))
@@ -381,7 +546,8 @@
   (resource #'drones
       (stat-table db :reference ["Drone Model" "Cost" "Fittings" "AC" "Enc" "HP" "Range" "TL"]
                   #"(?m)^(.+) ([\d,]+) (\d+) (\d+) (\d+) (\d+) (\d+ k?m) (\d+)\h*$"
-                  [:drone/model :drone/cost :drone/fittings :drone/ac :drone/enc :drone/hp :drone/range :drone/tl])))
+                  [:drone/model :drone/cost :drone/fittings :drone/ac :drone/enc :drone/hp :drone/range :drone/tl]
+                  :reference [:drone/ref "drone"])))
 
 (comment
   (drones db))
@@ -394,7 +560,8 @@
   (resource #'drone-fittings
       (stat-table db :reference ["Drone Fittings" "Cost" "TL"]
                   #"(?m)^(.+) ([\d,]+) (\d+)\h*$"
-                  [:drone-fitting/name :drone-fitting/cost :drone-fitting/tl])))
+                  [:drone-fitting/name :drone-fitting/cost :drone-fitting/tl]
+                  :reference [:drone-fitting/ref "drone-fitting"])))
 
 (comment
   (drone-fittings db))
@@ -407,7 +574,8 @@
   (resource #'cyberware
       (stat-table db :reference ["Cyberware" "Cost" "Strain" "TL"]
                   #"(?m)^(.+?) ([\d,]+) (\S+) (\d+) (.+)\h*$"
-                  [:cyberware/name :cyberware/cost :cyberware/strain :cyberware/tl :cyberware/effect])))
+                  [:cyberware/name :cyberware/cost :cyberware/strain :cyberware/tl :cyberware/effect]
+                  :reference [:cyberware/ref "cyberware"])))
 
 (comment
   (cyberware db))
@@ -473,7 +641,9 @@
              (and [(contains? #{"ATV Explorer" "Helicopter" "Atmoflyer" "Gravflyer"} ?name)]
                   [(identity 2) ?slots] [(identity false) ?single])
              (and [(= ?name "Gravtank")] [(identity 6) ?slots] [(identity true) ?single]))
-           [(assoc ?row :mount/slots ?slots :mount/heavy-slots 2 :mount/skill :skill/shoot
+           [(get ?row :db/ident) ?vehicle]
+           [(dissoc ?row :db/ident) ?source]
+           [(assoc ?source :vehicle/ref ?vehicle :mount/slots ?slots :mount/heavy-slots 2 :mount/skill :skill/shoot
                    :mount/single-gunner-for-all? ?single :mount/nose-skill-with-approval :skill/pilot) ?entry]]
          (:table/rows (vehicles db)) (:sections/items (equipment-and-vehicles-rules db)))))
 
@@ -494,7 +664,9 @@
            [(parse-long ?digits) ?n]
            [(get {"m" 1 "km" 1000} ?unit) ?factor]
            [(* ?n ?factor) ?meters]
-           [(assoc ?row :range/meters ?meters) ?entry]]
+           [(get ?row :drone/ref) ?drone]
+           [(dissoc ?row :drone/ref) ?source]
+           [(assoc ?source :db/ident ?drone :range/meters ?meters) ?entry]]
          (:table/rows (drones db)) #"(\d+) (km|m)")))
 
 (comment
@@ -567,15 +739,16 @@
   [db]
   (resource #'drone-fitting-effects :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?row ...] [?section ...] ?pattern
+           :in [?catalog-row ...] [?section ...] ?pattern
            :where
            [(get ?section :section/title) ?title]
            [(= ?title "Drone Fittings and Repair")]
            [(get ?section :section/paragraphs) ?paragraphs]
            [(clojure.string/join " " ?paragraphs) ?text]
            [(re-seq ?pattern ?text) [[_ ?name ?description]]]
+           [(get ?catalog-row :drone-fitting/ref) ?id]
+           [(dissoc ?catalog-row :drone-fitting/ref) ?row]
            [(get ?row :drone-fitting/name) ?name]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "drone-fitting" ?name) ?id]
            (or-join [?name ?facts]
              (and [(= ?name "Ammo Unit")]
                   [(hash-map :ammo/per-weapon 1 :reload/action :action/main) ?facts])
@@ -622,6 +795,254 @@
 (comment
   (drone-fitting-effects db))
 
+(defn- cyberware-profiles [db]
+  (d/q '[:find (distinct ?entry) .
+         :in [?catalog-row ...] ?sections ?catalog ?pattern
+         :where
+         [(q [:find ?page ?body
+              :in [?section ...] ?strip
+              :where
+              [(get ?section :section/title) ?title]
+              [(= ?title "Cyberware")]
+              [(get ?section :section/page) ?page]
+              [(get ?section :section/paragraphs) ?paragraphs]
+              [(clojure.string/join " " ?paragraphs) ?text]
+              [(clojure.string/replace ?text ?strip "") ?body]]
+             ?sections ?catalog) ?pages]
+         [(into (sorted-map) ?pages) ?ordered]
+         [(vals ?ordered) ?pieces]
+         [(clojure.string/join " " ?pieces) ?joined]
+         [(clojure.string/replace ?joined "in- cluding" "including") ?prose]
+         [(re-seq ?pattern ?prose) [[_ ?heading ?description]]]
+         ;; Two prose headings differ in number from the catalog on page 83.
+         [(get {"Holoskin Emitter" "Holoskin Emitters"
+                "Immunofiltration Systems" "Immunofiltration System"} ?heading ?heading) ?name]
+         [(get ?catalog-row :cyberware/ref) ?id]
+         [(dissoc ?catalog-row :cyberware/ref) ?row]
+         [(get ?row :cyberware/name) ?name]
+         (or-join [?name ?settings]
+           (and [(= ?name "Twitchlock Actuators")]
+                [(hash-map :implant/toggle-action :action/main) ?settings])
+           (and [(= ?name "Adrenal Suppression Pump")]
+                [(hash-map :implant/toggle-rounds 5 :implant/daily-minutes 60) ?settings])
+           (and [(not= ?name "Twitchlock Actuators")] [(not= ?name "Adrenal Suppression Pump")]
+                [(identity {}) ?settings]))
+         [(merge ?row ?settings) ?implant]
+         [(assoc ?implant :db/ident ?id :cyberware/heading ?heading
+                 :cyberware/description ?description) ?entry]]
+       (:table/rows (cyberware db)) (:sections/items (equipment-and-vehicles-rules db))
+       #"^Cyberware Cost .*?hyper-precise accuracy "
+       #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: |\z)"))
+
+(comment
+  (cyberware-profiles db))
+
+(defn cyberware-abilities
+  "Upgrades require the stated technology and a separate choice. Their multipliers
+   apply to the catalog price of the implant, not to each of its ordinary grants."
+  {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
+   :query/pages [82 85] :query/kind :entities
+   :resource/kind :collection :resource/entity :ability :resource/name "Cyberware"}
+  [db]
+  (resource #'cyberware-abilities :collection/items
+    (d/q '[:find (distinct ?entry) .
+           :in [?profile ...] ?upgrade ?multipliers
+           :where
+           [(get ?profile :db/ident) ?id]
+           [(get ?profile :cyberware/name) ?name]
+           [(get ?profile :cyberware/description) ?text]
+           (or-join [?name ?text ?upgrade ?multipliers ?grants]
+             (and [(= ?name "Adrenal Suppression Pump")]
+                  [(clojure.string/split ?text (re-pattern " (?=The user takes)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/initiative :ability/description ?part0
+                                     :initiative/bonus 2 :implant/requires-active? true)
+                           (hash-map :ability/type :ability/social-penalty :ability/description ?part1
+                                     :social/check-modifier -2 :implant/requires-active? true)) ?grants])
+             (and [(= ?name "Bioadaptation Augments")]
+                  [(clojure.string/split ?text (re-pattern " (?=They can also)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/environment :ability/description ?part0
+                                     :survival/thin-atmosphere? true
+                                     :survival/extreme-temperatures? true)
+                           (hash-map :ability/type :ability/diet :ability/description ?part1
+                                     :survival/native-food-compatible? true)) ?grants])
+             (and [(= ?name "Body Arsenal Array")]
+                  [(clojure.string/split ?text (re-pattern " (?=and at least one|Retracted body)")) [?part0 ?part1 ?part2]]
+                  [(vector (hash-map :ability/type :ability/melee :ability/description ?part0
+                                     :action/skills #{:skill/punch :skill/stab}
+                                     :weapon/advanced-medium? true)
+                           (hash-map :ability/type :ability/projector :ability/description ?part1
+                                     :weapon/integral-projector :weapon/laser-rifle
+                                     :power/cell :cell/type-a)
+                           (hash-map :ability/type :ability/concealment :ability/description ?part2
+                                     :conceal/medical-exam-required? true
+                                     :conceal/when-retracted? true)) ?grants])
+             (and [(= ?name "Body Sculpting")]
+                  [(clojure.string/split ?text (re-pattern " (?=A TL[0-9]+ version)")) [?part0 ?part1]]
+                  [(re-find ?upgrade ?part1) [_ ?level ?word]]
+                  [(parse-long ?level) ?tl]
+                  [(get ?multipliers ?word) ?factor]
+                  [(vector (hash-map :ability/type :ability/appearance :ability/description ?part0
+                                     :implant/treatment-days 7 :disguise/biometrics? true)
+                           (hash-map :ability/type :ability/heritable :ability/description ?part1
+                                     :ability/optional? true :ability/minimum-tl ?tl
+                                     :ability/cost-multiplier ?factor
+                                     :implant/heritable-reversible? false)) ?grants])
+             (and [(= ?name "Dermal Armor")]
+                  [(clojure.string/split ?text (re-pattern " (?=and is immune|A TL[0-9]+ version)"))
+                   [?part0 ?part1 ?part2]]
+                  [(re-find (re-pattern "AC ([0-9]+)") ?part0) [_ ?digits]]
+                  [(parse-long ?digits) ?ac]
+                  [(re-find ?upgrade ?part2) [_ ?level ?word]]
+                  [(parse-long ?level) ?tl]
+                  [(get ?multipliers ?word) ?factor]
+                  [(vector (hash-map :ability/type :ability/armor :ability/description ?part0
+                                     :armor/base-ac ?ac)
+                           (hash-map :ability/type :ability/shock-immunity :ability/description ?part1
+                                     :melee/shock-immunity? true :shock/immune-to :weapon/primitive-melee)
+                           (hash-map :ability/type :ability/primitive-immunity :ability/description ?part2
+                                     :ability/optional? true :ability/minimum-tl ?tl
+                                     :ability/cost-multiplier ?factor
+                                     :armor/primitive-immunity? true)) ?grants])
+             (and [(= ?name "Drone Control Link")]
+                  [(clojure.string/split ?text (re-pattern " (?=Aside from this|and a drone is|A link can maintain)")) [?part0 ?part1 ?part2 ?part3]]
+                  [(vector (hash-map :ability/type :ability/command :ability/description ?part0
+                                     :ability/action :action/move
+                                     :drone/commands-per-drone-per-round 1)
+                           (hash-map :ability/type :ability/sensors :ability/description ?part1
+                                     :ability/action :action/instant :drone/sensor-access? true)
+                           (hash-map :ability/type :ability/control :ability/description ?part2
+                                     :drone/maintains-control? true)
+                           (hash-map :ability/type :ability/links :ability/description ?part3
+                                     :drone/base-links 1 :drone/additional-links-skill :skill/program)) ?grants])
+             (and [(= ?name "Eelskin Capacitor Mesh")]
+                  [(clojure.string/split ?text (re-pattern " (?=In its intended)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/shock :ability/description ?part0
+                                     :ability/action :action/instant :punch/nonlethal-bonus "2d4"
+                                     :punch/requires-hit? true :strain/per-use 1)
+                           (hash-map :ability/type :ability/override :ability/description ?part1
+                                     :action/skills #{:skill/sneak :skill/fix} :strain/per-use 1
+                                     :override/requires-success? true)) ?grants])
+             (and [(= ?name "Gecko Anchors")]
+                  [(vector (hash-map :ability/type :ability/climbing :ability/description ?text
+                                     :movement/sheer-surfaces? true
+                                     :movement/normal-encumbrance-only? true)) ?grants])
+             (and [(= ?name "Ghost Talker Transceiver")]
+                  [(clojure.string/split ?text (re-pattern " (?=If the unit is)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/compad :ability/description ?part0
+                                     :implant/built-in-compad? true)
+                           (hash-map :ability/type :ability/off-grid :ability/description ?part1
+                                     :transmit/meters 20000 :receive/meters 100000)) ?grants])
+             (and [(= ?name "Holdout Cavity")]
+                  [(vector (hash-map :ability/type :ability/concealment :ability/description ?text
+                                     :conceal/automatic-below-tl 4)) ?grants])
+             (and [(= ?name "Holoskin Emitters")]
+                  [(vector (hash-map :ability/type :ability/disguise :ability/description ?text
+                                     :ability/action :action/main :disguise/size-must-match? true
+                                     :disguise/study-minutes 5)) ?grants])
+             (and [(= ?name "Identity Submersion Trigger")]
+                  [(clojure.string/split ?text (re-pattern " (?=When active)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/concealment :ability/description ?part0
+                                     :detect/medical-tl 5 :detect/surgical-tl 4)
+                           (hash-map :ability/type :ability/persona :ability/description ?part1
+                                     :implant/requires-active? true :persona/preset-trigger? true)) ?grants])
+             (and [(= ?name "Immunofiltration System")]
+                  [(clojure.string/split ?text (re-pattern " (?=Most of these systems)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/resistance :ability/description ?part0
+                                     :strain/to-resist 1 :resist/automatic? true
+                                     :resist/exceptional-threat? false)
+                           (hash-map :ability/type :ability/extra-save :ability/description ?part1
+                                     :resist/exceptional-threat? true
+                                     :resist/exceptional-threat-extra-save? true
+                                     :resist/save-if-none? true)) ?grants])
+             (and [(= ?name "Induced Coma Trigger")]
+                  [(vector (hash-map :ability/type :ability/coma :ability/description ?text
+                                     :coma/maximum-weeks 2 :coma/equal-recovery-time? true
+                                     :coma/halts-healing? true :coma/halts-disease? true
+                                     :coma/halts-poison? true)) ?grants])
+             (and [(= ?name "Neurointruder Alert")]
+                  [(clojure.string/split ?text (re-pattern " (?=Even if such)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/resistance :ability/description ?part0
+                                     :save/against :skill/telepathy :save/bonus 3)
+                           (hash-map :ability/type :ability/warning :ability/description ?part1
+                                     :alert/on-failed-save? true :save/against :skill/telepathy)) ?grants])
+             (and [(= ?name "Panspectral Optics")]
+                  [(clojure.string/split ?text (re-pattern " (?=Dangerous radiation|Nearby radio)")) [?part0 ?part1 ?part2]]
+                  [(vector (hash-map :ability/type :ability/vision :ability/description ?part0
+                                     :vision/modes #{:vision/low-light :vision/thermal})
+                           (hash-map :ability/type :ability/radiation :ability/description ?part1
+                                     :vision/radiation? true :vision/invisible-lasers? true)
+                           (hash-map :ability/type :ability/radio :ability/description ?part2
+                                     :vision/radio-alert? true)) ?grants])
+             (and [(= ?name "Pressure Sheathing")]
+                  [(clojure.string/split ?text (re-pattern " (?=A pressure sheath can be)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/vacc-suit :ability/description ?part0
+                                     :protection/minutes 30 :implant/recharge-hours 48)
+                           (hash-map :ability/type :ability/concealment :ability/description ?part1
+                                     :conceal/medical-exam-required? true)) ?grants])
+             (and [(= ?name "Prosthetic Limb")]
+                  [(vector (hash-map :ability/type :ability/prosthesis :ability/description ?text
+                                     :implant/replaces-limb? true)) ?grants])
+             (and [(= ?name "Revenant Wiring")]
+                  [(clojure.string/split ?text (re-pattern " (?=The stress produced)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/combat :ability/description ?part0
+                                     :revenant/maximum-targets 6 :revenant/duration-rounds "3d4"
+                                     :revenant/damage-limit 25
+                                     :revenant/on-death-or-unconsciousness? true)
+                           (hash-map :ability/type :ability/revival-penalty :ability/description ?part1
+                                     :revival/chance-divisor 2)) ?grants])
+             (and [(= ?name "Slowtime Window")]
+                  [(vector (hash-map :ability/type :ability/surprise-immunity :ability/description ?text
+                                     :initiative/surprise-immunity? true
+                                     :initiative/requires-activation? true :strain/per-activation 1)) ?grants])
+             (and [(= ?name "Stabilization Overrides")]
+                  [(clojure.string/split ?text (re-pattern " (?=Stabilization overrides tend)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/stabilization :ability/description ?part0
+                                     :stabilize/automatic-at-hp 0
+                                     :stabilize/requires-patch-eligibility? true)
+                           (hash-map :ability/type :ability/constitution-penalty :ability/description ?part1
+                                     :attribute/target :attribute/constitution
+                                     :attribute/modifier-change -1)) ?grants])
+             (and [(= ?name "Tagger Nanites")]
+                  [(clojure.string/split ?text (re-pattern " (?=The dust can be pinged)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/trail :ability/description ?part0
+                                     :tag/duration-hours 48 :tag/requires-touch? true
+                                     :strain/per-tag 1)
+                           (hash-map :ability/type :ability/ping :ability/description ?part1
+                                     :transmit/meters 5000)) ?grants])
+             (and [(= ?name "Toxin Injector")]
+                  [(vector (hash-map :ability/type :ability/poison :ability/description ?text
+                                     :toxin/save :save/physical :save/modifier -2 :strain/per-attack 2
+                                     :toxin/automatic-on-unsuspecting-contact? true
+                                     :toxin/otherwise-requires-unarmored? true
+                                     :check/skill :skill/punch :toxin/outcome-picks 1
+                                     :toxin/outcomes #{{:toxin/lethal-rounds "1d6"} {:toxin/incapacitated-hours "1d6"}})) ?grants])
+             (and [(= ?name "Twitchlock Actuators")]
+                  [(clojure.string/split ?text (re-pattern " (?=While the twitchlock)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/reroll :ability/description ?part0
+                                     :reroll/maximum 1 :strain/per-reroll 2
+                                     :implant/requires-active? true
+                                     :reroll/requires-manual-dexterity-or-aim? true
+                                     :reroll/rolls #{:roll/attack :roll/skill-check})
+                           (hash-map :ability/type :ability/dexterity-penalty :ability/description ?part1
+                                     :attribute/target :attribute/dexterity
+                                     :attribute/modifier-change -1 :implant/requires-active? true)) ?grants]))
+           [(count ?grants) ?n]
+           [(range ?n) [?i ...]]
+           [(inc ?i) ?order]
+           [(nth ?grants ?i) ?grant]
+           [(get ?grant :ability/type) ?type]
+           [(name ?id) ?owner]
+           [(name ?type) ?kind]
+           [(str "cyberware-" ?owner "-" ?kind) ?slug]
+           [(keyword "ability" ?slug) ?ident]
+           [(assoc ?grant :db/ident ?ident :ability/cyberware ?id :ability/order ?order) ?entry]]
+         (cyberware-profiles db)
+         #"A TL(\d+) version of this (?:treatment|implant) that costs (\w+) times as much"
+         {"five" 5 "ten" 10})))
+
+(comment
+  (cyberware-abilities db))
+
 (defn cyberware-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [82 85] :query/kind :entities
@@ -629,92 +1050,19 @@
   [db]
   (resource #'cyberware-effects :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?row ...] ?sections ?catalog ?pattern
+           :in [?profile ...] ?abilities
            :where
-           [(q [:find ?page ?body
-                :in [?section ...] ?strip
+           [(get ?profile :db/ident) ?id]
+           [(q [:find ?owner (distinct ?ref)
+                :in [?ability ...]
                 :where
-                [(get ?section :section/title) ?title]
-                [(= ?title "Cyberware")]
-                [(get ?section :section/page) ?page]
-                [(get ?section :section/paragraphs) ?paragraphs]
-                [(clojure.string/join " " ?paragraphs) ?text]
-                [(clojure.string/replace ?text ?strip "") ?body]]
-               ?sections ?catalog) ?pages]
-           [(into (sorted-map) ?pages) ?ordered]
-           [(vals ?ordered) ?pieces]
-           [(clojure.string/join " " ?pieces) ?joined]
-           [(clojure.string/replace ?joined "in- cluding" "including") ?prose]
-           [(re-seq ?pattern ?prose) [[_ ?heading ?description]]]
-           ;; Two prose headings differ in number from the catalog on page 83.
-           [(get {"Holoskin Emitter" "Holoskin Emitters"
-                  "Immunofiltration Systems" "Immunofiltration System"} ?heading ?heading) ?name]
-           [(get ?row :cyberware/name) ?name]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "cyberware" ?name) ?id]
-           (or-join [?name ?facts]
-             (and [(= ?name "Adrenal Suppression Pump")]
-                  [(hash-map :initiative/bonus 2 :social/check-modifier -2
-                             :implant/toggle-rounds 5 :implant/daily-minutes 60) ?facts])
-             (and [(= ?name "Bioadaptation Augments")]
-                  [(hash-map :survival/native-food-compatible? true) ?facts])
-             (and [(= ?name "Body Arsenal Array")]
-                  [(hash-map :weapon/integral-projector :weapon/laser-rifle :power/cell :cell/type-a) ?facts])
-             (and [(= ?name "Body Sculpting")]
-                  [(hash-map :implant/heritable-tl 5 :implant/heritable-cost-multiplier 10
-                             :implant/heritable-reversible? false) ?facts])
-             (and [(= ?name "Dermal Armor")]
-                  [(hash-map :armor/ac 16 :shock/immune-to :weapon/primitive-melee
-                             :armor/primitive-immunity-tl 5 :armor/upgrade-cost-multiplier 5) ?facts])
-             (and [(= ?name "Drone Control Link")]
-                  [(hash-map :drone/command-action :action/move :drone/commands-per-drone-per-round 1
-                             :drone/base-links 1 :drone/additional-links-skill :skill/program) ?facts])
-             (and [(= ?name "Eelskin Capacitor Mesh")]
-                  [(hash-map :implant/action :action/instant :punch/nonlethal-bonus "2d4"
-                             :strain/per-use 1) ?facts])
-             (and [(= ?name "Gecko Anchors")]
-                  [(hash-map :movement/sheer-surfaces? true :movement/normal-encumbrance-only? true) ?facts])
-             (and [(= ?name "Ghost Talker Transceiver")]
-                  [(hash-map :transmit/meters 20000 :receive/meters 100000) ?facts])
-             (and [(= ?name "Holdout Cavity")]
-                  [(hash-map :conceal/automatic-below-tl 4) ?facts])
-             (and [(= ?name "Holoskin Emitters")]
-                  [(hash-map :implant/action :action/main :disguise/size-must-match? true) ?facts])
-             (and [(= ?name "Identity Submersion Trigger")]
-                  [(hash-map :detect/medical-tl 5 :detect/surgical-tl 4) ?facts])
-             (and [(= ?name "Immunofiltration System")]
-                  [(hash-map :strain/to-resist 1 :resist/exceptional-threat-extra-save? true) ?facts])
-             (and [(= ?name "Induced Coma Trigger")]
-                  [(hash-map :coma/maximum-weeks 2 :coma/equal-recovery-time? true) ?facts])
-             (and [(= ?name "Neurointruder Alert")]
-                  [(hash-map :save/against :skill/telepathy :save/bonus 3 :alert/on-failed-save? true) ?facts])
-             (and [(= ?name "Panspectral Optics")]
-                  [(hash-map :vision/modes #{:vision/low-light :vision/thermal} :vision/radio-alert? true) ?facts])
-             (and [(= ?name "Pressure Sheathing")]
-                  [(hash-map :protection/minutes 30 :implant/recharge-hours 48) ?facts])
-             (and [(= ?name "Prosthetic Limb")]
-                  [(hash-map :implant/replaces-limb? true) ?facts])
-             (and [(= ?name "Revenant Wiring")]
-                  [(hash-map :revenant/maximum-targets 6 :revenant/duration-rounds "3d4"
-                             :revenant/damage-limit 25 :revival/chance-divisor 2) ?facts])
-             (and [(= ?name "Slowtime Window")]
-                  [(hash-map :initiative/surprise-immunity? true :initiative/requires-activation? true :strain/per-use 1) ?facts])
-             (and [(= ?name "Stabilization Overrides")]
-                  [(hash-map :stabilize/automatic-at-hp 0 :attribute/target :attribute/constitution
-                             :attribute/modifier-change -1) ?facts])
-             (and [(= ?name "Tagger Nanites")]
-                  [(hash-map :transmit/meters 5000 :strain/per-tag 1) ?facts])
-             (and [(= ?name "Toxin Injector")]
-                  [(hash-map :toxin/save :save/physical :save/modifier -2 :strain/per-attack 2
-                             :toxin/lethal-rounds "1d6" :toxin/incapacitated-hours "1d6") ?facts])
-             (and [(= ?name "Twitchlock Actuators")]
-                  [(hash-map :implant/toggle-action :action/main :reroll/maximum 1 :strain/per-reroll 2
-                             :attribute/target :attribute/dexterity :attribute/modifier-change -1) ?facts]))
-           [(merge ?row ?facts) ?implant]
-           [(assoc ?implant :db/ident ?id :cyberware/heading ?heading
-                   :cyberware/description ?description) ?entry]]
-         (:table/rows (cyberware db)) (:sections/items (equipment-and-vehicles-rules db))
-         #"^Cyberware Cost .*?hyper-precise accuracy "
-         #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: |\z)")))
+                [(get ?ability :ability/cyberware) ?owner]
+                [(get ?ability :db/ident) ?ref]]
+               ?abilities) ?pairs]
+           [(into {} ?pairs) ?index]
+           [(get ?index ?id #{}) ?links]
+           [(assoc ?profile :cyberware/abilities ?links) ?entry]]
+         (cyberware-profiles db) (:collection/items (cyberware-abilities db)))))
 
 (comment
   (cyberware-effects db))
@@ -893,6 +1241,118 @@
 (comment
   (other-melee-rules db))
 
+(defn- equipment-mod-profiles [db]
+  (d/q '[:find (distinct ?entry) .
+         :in [?section ...] ?pattern ?cost ?multiple ?salvage ?number
+         :where
+         [(get ?section :section/title) ?title]
+         [(= ?title "Sample Mods")]
+         [(get ?section :section/paragraphs) ?paragraphs]
+         [(clojure.string/join " " ?paragraphs) ?body]
+         [(re-seq ?pattern ?body) [[_ ?name ?level ?text]]]
+         [(parse-long ?level) ?fix]
+         [(com.shc.stars-without-numbers.chapters.shared/label-ident "equipment-mod" ?name) ?id]
+         (or-join [?text ?number ?cost ?multiple ?price]
+           (and [(re-find ?cost ?text) [_ ?digits]]
+                [(?number ?digits) ?credits] [(hash-map :mod/credits ?credits) ?price])
+           (and [(re-find ?multiple ?text) [_ ?word]]
+                [(get {"ten" 10 "five" 5} ?word) ?factor]
+                [(hash-map :mod/base-cost-multiplier ?factor) ?price]))
+         (or-join [?text ?salvage ?parts]
+           (and [(re-find ?salvage ?text) [_ ?word]]
+                [(get {"one" 1 "two" 2} ?word) ?parts])
+           (and [(not (re-find ?salvage ?text))] [(identity 0) ?parts]))
+         (or-join [?name ?price ?mod]
+           (and [(= ?name "Customized")]
+                [(assoc ?price :mod/excludes-shields? true) ?mod])
+           (and [(not= ?name "Customized")] [(identity ?price) ?mod]))
+         [(assoc ?mod :mod/name ?name :db/ident ?id :mod/description ?text
+                 :mod/minimum-fix ?fix :mod/components ?parts :mod/repeatable? false) ?entry]]
+       (:sections/items (equipment-and-vehicles-rules db))
+       #"([A-Z]\w+(?: [A-Z]\w+)*) \(Fix-(\d+)\): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)* \(Fix-|\z)"
+       #"Costs ([\d,]+) credits" #"Costs (\w+) times" #"and (\w+) units? of pretech salvage" cell-value))
+
+(comment
+  (equipment-mod-profiles db))
+
+(defn equipment-mod-abilities
+  {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
+   :query/pages [91 91] :query/kind :entities
+   :resource/kind :collection :resource/entity :ability :resource/name "Sample Mods"}
+  [db]
+  (resource #'equipment-mod-abilities :collection/items
+    (d/q '[:find (distinct ?entry) .
+           :in [?profile ...]
+           :where
+           [(get ?profile :db/ident) ?id]
+           [(get ?profile :mod/name) ?name]
+           [(get ?profile :mod/description) ?text]
+           (or-join [?name ?text ?grants]
+             (and [(= ?name "Autotargeting")]
+                  [(vector (hash-map :ability/type :ability/accuracy :ability/description ?text
+                                     :mod/target :item/weapon :attack/modifier 1)) ?grants])
+             (and [(= ?name "Boosted")]
+                  [(vector (hash-map :ability/type :ability/damage :ability/description ?text
+                                     :mod/target :item/weapon :damage/bonus 2)) ?grants])
+             (and [(= ?name "Bubbleseal")]
+                  [(vector (hash-map :ability/type :ability/vacc-suit :ability/description ?text
+                                     :mod/target :item/armor :protection/minutes 60
+                                     :protection/automatic-low-pressure? true :protection/manual? true)) ?grants])
+             (and [(= ?name "Concealed")]
+                  [(vector (hash-map :ability/type :ability/concealment :ability/description ?text
+                                     :mod/target :item/device :conceal/defeats-tl 4
+                                     :conceal/defeats-physical-inspection? false)) ?grants])
+             (and [(= ?name "Customized")]
+                  [(clojure.string/split ?text (re-pattern " (?=or a [+]1 Armor)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/accuracy :ability/description ?part0
+                                     :mod/target :item/weapon :mod/designated-user? true
+                                     :attack/modifier 1)
+                           (hash-map :ability/type :ability/armor :ability/description ?part1
+                                     :mod/target :item/armor :mod/designated-user? true
+                                     :armor/ac-bonus 1)) ?grants])
+             (and [(= ?name "Extended Magazine")]
+                  [(vector (hash-map :ability/type :ability/capacity :ability/description ?text
+                                     :mod/target :item/firearm :magazine/multiplier 2)) ?grants])
+             (and [(= ?name "Flexible")]
+                  [(clojure.string/split ?text (re-pattern " (?=and increased)")) [?part0 ?part1]]
+                  [(vector (hash-map :ability/type :ability/wearer :ability/description ?part0
+                                     :mod/target :item/armor :mod/designated-user? true
+                                     :encumbrance/change -1)
+                           (hash-map :ability/type :ability/others :ability/description ?part1
+                                     :mod/target :item/armor :mod/designated-user? false
+                                     :encumbrance/change 1)) ?grants])
+             (and [(= ?name "High Efficiency")]
+                  [(vector (hash-map :ability/type :ability/duration :ability/description ?text
+                                     :mod/target :item/device :duration/increase-percent 50
+                                     :mod/requires-duration? true)) ?grants])
+             (and [(= ?name "Infinite Magazine")]
+                  [(vector (hash-map :ability/type :ability/ammunition :ability/description ?text
+                                     :mod/target :item/firearm :magazine/self-replenishing? true)) ?grants])
+             (and [(= ?name "Infinite Power")]
+                  [(vector (hash-map :ability/type :ability/power :ability/description ?text
+                                     :mod/target :item/device :power/unlimited-cell :cell/type-a)) ?grants])
+             (and [(= ?name "Phasing")]
+                  [(vector (hash-map :ability/type :ability/accuracy :ability/description ?text
+                                     :mod/target :item/weapon :attack/modifier 1)) ?grants])
+             (and [(= ?name "Polymorphic Blending")]
+                  [(vector (hash-map :ability/type :ability/disguise :ability/description ?text
+                                     :mod/target :item/armor :armor/disguisable? true
+                                     :armor/retains-encumbrance? true)) ?grants]))
+           [(count ?grants) ?n]
+           [(range ?n) [?i ...]]
+           [(inc ?i) ?order]
+           [(nth ?grants ?i) ?grant]
+           [(get ?grant :ability/type) ?type]
+           [(name ?id) ?owner]
+           [(name ?type) ?kind]
+           [(str "equipment-mod-" ?owner "-" ?kind) ?slug]
+           [(keyword "ability" ?slug) ?ident]
+           [(assoc ?grant :db/ident ?ident :ability/equipment-mod ?id :ability/order ?order) ?entry]]
+         (equipment-mod-profiles db))))
+
+(comment
+  (equipment-mod-abilities db))
+
 (defn equipment-mods
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [91 91] :query/kind :entities
@@ -900,57 +1360,19 @@
   [db]
   (resource #'equipment-mods :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?section ...] ?pattern ?cost ?multiple ?salvage ?number
+           :in [?profile ...] ?abilities
            :where
-           [(get ?section :section/title) ?title]
-           [(= ?title "Sample Mods")]
-           [(get ?section :section/paragraphs) ?paragraphs]
-           [(clojure.string/join " " ?paragraphs) ?body]
-           [(re-seq ?pattern ?body) [[_ ?name ?level ?text]]]
-           [(parse-long ?level) ?fix]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "equipment-mod" ?name) ?id]
-           (or-join [?text ?number ?cost ?multiple ?price]
-             (and [(re-find ?cost ?text) [_ ?digits]]
-                  [(?number ?digits) ?credits] [(hash-map :mod/credits ?credits) ?price])
-             (and [(re-find ?multiple ?text) [_ ?word]]
-                  [(get {"ten" 10 "five" 5} ?word) ?factor]
-                  [(hash-map :mod/base-cost-multiplier ?factor) ?price]))
-           (or-join [?text ?salvage ?parts]
-             (and [(re-find ?salvage ?text) [_ ?word]]
-                  [(get {"one" 1 "two" 2} ?word) ?parts])
-             (and [(not (re-find ?salvage ?text))] [(identity 0) ?parts]))
-           (or-join [?name ?facts]
-             (and [(= ?name "Autotargeting")]
-                  [(hash-map :attack/modifier 1) ?facts])
-             (and [(= ?name "Boosted")]
-                  [(hash-map :damage/bonus 2) ?facts])
-             (and [(= ?name "Bubbleseal")]
-                  [(hash-map :protection/minutes 60 :protection/automatic-low-pressure? true) ?facts])
-             (and [(= ?name "Concealed")]
-                  [(hash-map :conceal/defeats-tl 4 :conceal/defeats-physical-inspection? false) ?facts])
-             (and [(= ?name "Customized")]
-                  [(hash-map :mod/specific-user? true :mod/excludes-shields? true
-                             :mod/weapon-attack-bonus 1 :mod/armor-ac-bonus 1) ?facts])
-             (and [(= ?name "Extended Magazine")]
-                  [(hash-map :magazine/multiplier 2) ?facts])
-             (and [(= ?name "Flexible")]
-                  [(hash-map :encumbrance/wearer-change -1 :encumbrance/other-change 1) ?facts])
-             (and [(= ?name "High Efficiency")]
-                  [(hash-map :duration/increase-percent 50) ?facts])
-             (and [(= ?name "Infinite Magazine")]
-                  [(hash-map :magazine/self-replenishing? true) ?facts])
-             (and [(= ?name "Infinite Power")]
-                  [(hash-map :power/unlimited-cell :cell/type-a) ?facts])
-             (and [(= ?name "Phasing")]
-                  [(hash-map :attack/modifier 1) ?facts])
-             (and [(= ?name "Polymorphic Blending")]
-                  [(hash-map :armor/disguisable? true :armor/retains-encumbrance? true) ?facts]))
-           [(merge ?facts ?price) ?mod]
-           [(assoc ?mod :mod/name ?name :db/ident ?id :mod/description ?text
-                   :mod/minimum-fix ?fix :mod/components ?parts :mod/repeatable? false) ?entry]]
-         (:sections/items (equipment-and-vehicles-rules db))
-         #"([A-Z]\w+(?: [A-Z]\w+)*) \(Fix-(\d+)\): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)* \(Fix-|\z)"
-         #"Costs ([\d,]+) credits" #"Costs (\w+) times" #"and (\w+) units? of pretech salvage" cell-value)))
+           [(get ?profile :db/ident) ?id]
+           [(q [:find ?owner (distinct ?ref)
+                :in [?ability ...]
+                :where
+                [(get ?ability :ability/equipment-mod) ?owner]
+                [(get ?ability :db/ident) ?ref]]
+               ?abilities) ?pairs]
+           [(into {} ?pairs) ?index]
+           [(get ?index ?id #{}) ?links]
+           [(assoc ?profile :mod/abilities ?links) ?entry]]
+         (equipment-mod-profiles db) (:collection/items (equipment-mod-abilities db)))))
 
 (comment
   (equipment-mods db))
@@ -972,7 +1394,9 @@
            [(re-seq ?pattern ?body) [[_ ?name ?level ?text]]]
            [(get ?table :table/rows) [?row ...]]
            [(get ?row :equipment/name) ?name]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "pharmaceutical" ?name) ?id]
+           [(get ?row :equipment/ref) ?id]
+           [(dissoc ?row :equipment/ref) ?stats]
+           [(get ?section :section/page) ?page]
            (or-join [?level ?requirements]
              (and [(= ?level "None")] [(hash-map :stim/requires-heal? false) ?requirements])
              (and [(not= ?level "None")] [(parse-long ?level) ?n]
@@ -1004,8 +1428,8 @@
              (and [(= ?name "Tsunami")]
                   [(hash-map :morale/score 12 :hp/temporary 10 :duration/minutes 10
                              :attack/modifier 2 :strain/per-use 2) ?facts]))
-           [(merge ?row ?requirements ?facts) ?stim]
-           [(assoc ?stim :db/ident ?id :stim/description ?text) ?entry]]
+           [(merge ?stats ?requirements ?facts) ?stim]
+           [(assoc ?stim :db/ident ?id :section/page ?page :stim/description ?text) ?entry]]
          (:sections/items (equipment-and-vehicles-rules db)) (:table/tables (general-equipment db))
          #"([A-Z]\w+(?: [A-Z]\w+)*) \((?:Heal-)?(\d+|None)\): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)* \((?:Heal-|None)|\z)")))
 
@@ -1036,3 +1460,6 @@
 
 (comment
   (equipment-mod-limits db))
+
+(comment
+  (d/close conn))

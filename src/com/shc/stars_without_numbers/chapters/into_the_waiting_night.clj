@@ -4,14 +4,10 @@
              :refer [resource chapter-rules]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Into the Waiting Night
 
@@ -27,3 +23,6 @@
 
 (comment
   (into-the-waiting-night-rules db))
+
+(comment
+  (d/close conn))

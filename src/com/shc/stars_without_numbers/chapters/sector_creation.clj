@@ -2,18 +2,14 @@
   (:require [clojure.string :as str]
             [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource paragraphs prose table dice-table running-head chapter-rules
+             :refer [resource prose dice-table running-head chapter-rules
                      column-rolls linked-rolls]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Sector Creation
 
@@ -114,7 +110,8 @@
                      [(partition 2 ?cells) [[?number ?name]]]
                      [(parse-long ?number) ?face]
                      [(get {0 100} ?face ?face) ?roll]
-                     [(hash-map :table/roll ?roll :world-tag/name ?name) ?entry]]
+                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "world-tag" ?name) ?id]
+                     [(hash-map :table/roll ?roll :world-tag/name ?name :world-tag/ref ?id) ?entry]]
                    db #"(?ms)^(d100) Tag d100 Tag d100 Tag d100 Tag\n(.*?)^Assigning World Tags"
                    #"(?m)^(\d+) (.+?) (2[6-9]|[34]\d|50) (.+?) (5[1-9]|6\d|7[0-5]) (.+?) (\d+) (.+)$"))))
 
@@ -122,7 +119,8 @@
   (world-tag-index db))
 
 (defn world-tags
-  "Join the tag headings to the percentile index, preserving all five prompt fields."
+  "Join the headings to the percentile index. Keep the five printed prompts
+   and number their suggestions independently within each category."
   {:query/book :stars-without-number :query/chapter :sector-creation
    :query/pages [132 159] :query/kind :entities
    :resource/kind :collection :resource/entity :world-tag
@@ -132,7 +130,7 @@
       (let [index (:table/rows (world-tag-index db))
             titles (str/join "|" (map #(java.util.regex.Pattern/quote (:world-tag/name %)) index))]
         (d/q '[:find (distinct ?entry) .
-               :in $ [?tag ...] ?scope ?headers ?pattern ?clean
+               :in $ [?tag ...] ?scope ?headers ?pattern ?clean ?boundary
                :where
                [_ :PDFTextStripper/getText ?text]
                [(re-find ?scope ?text) [_ ?pages]]
@@ -146,13 +144,30 @@
                [(?clean ?c) ?complications]
                [(?clean ?t) ?things]
                [(?clean ?p) ?places]
-               [(assoc ?tag :world-tag/description ?description
-                            :world-tag/enemies ?enemies :world-tag/friends ?friends
-                            :world-tag/complications ?complications :world-tag/things ?things
-                            :world-tag/places ?places) ?entry]]
+               [(hash-map :world-tag/enemies ?enemies :world-tag/friends ?friends
+                          :world-tag/complications ?complications :world-tag/things ?things
+                          :world-tag/places ?places) ?prompts]
+               [(q [:find (distinct ?suggestion) .
+                    :in [[?category ?prompt]] ?separator
+                    :where
+                    [(clojure.string/split ?prompt ?separator) ?options]
+                    [(count ?options) ?n]
+                    [(range ?n) [?i ...]]
+                    [(nth ?options ?i) ?option]
+                    [(inc ?i) ?order]
+                    [(hash-map :suggestion/category ?category :suggestion/order ?order
+                               :suggestion/text ?option) ?suggestion]]
+                   ?prompts ?boundary) ?suggestions]
+               [(get ?tag :world-tag/ref) ?id]
+               [(get ?tag :table/roll) ?roll]
+               [(assoc ?prompts :db/ident ?id :table/roll ?roll :world-tag/name ?name
+                       :world-tag/description ?description :world-tag/suggestions ?suggestions) ?entry]]
              db index #"(?ms)^World Tags •133\h*\n(.*?)^160•" running-head
              (re-pattern (str "(?ms)^(" titles ")\\h*\\n(.*?)^E (.*?)^F (.*?)^C (.*?)^T (.*?)^P (.*?)(?=^(?:" titles ")\\h*$|\\z)"))
-             prose))))
+             prose
+             ;; Three suggestions start lowercase. Preserve commas inside clauses,
+             ;; adjectives and quotations. Two lists end in a stray comma.
+             #",(?: (?=[A-Z“]|extremely cursory cemetery|secret military plans|the Consulate)|$)"))))
 
 (comment
   (world-tags db))
@@ -237,3 +252,6 @@
 
 (comment
   (primary-world-rules db))
+
+(comment
+  (d/close conn))

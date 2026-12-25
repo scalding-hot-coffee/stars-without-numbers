@@ -1,11 +1,14 @@
 (ns com.shc.stars-without-numbers.chapters-test
   (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [com.shc.stars-without-numbers.chapters :as ch]
             [com.shc.stars-without-numbers.resources :as resources]
             [com.shc.stars-without-numbers.chapters.character-creation :as character]
             [com.shc.stars-without-numbers.db :as db]
+            [com.shc.stars-without-numbers.game-questions-test :as questions]
+            [com.shc.stars-without-numbers.psionic-abilities-test :as psionics]
             [datalevin.core :as d]))
 
 (defn- temp-dir []
@@ -14,7 +17,7 @@
 
 (defn- delete-temp! [dir]
   (doseq [f (reverse (file-seq dir))]
-    (clojure.java.io/delete-file f)))
+    (io/delete-file f)))
 
 (deftest resource-editions
   (let [dir (temp-dir)
@@ -48,18 +51,20 @@
     (try
       (let [snapshot (d/db conn)
             queries (ch/query-vars {})
-            results (into {} (for [v queries] [(:name (meta v)) (v snapshot)]))]
+            by-var (into {} (map (juxt identity #(% snapshot))) queries)
+            results (into {} (for [[v result] by-var] [(:name (meta v)) result]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 189 (count results)))
+          (is (= 194 (count by-var)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
-                        result (results name)
+                        result (by-var v)
                         fields [:resource/kind :resource/entity :table/kind]]]
             (testing (str name)
               (is (= '([db]) (:arglists m)))
               (is (map? result))
-              (is (= name (:resource/query result)))
+              (is (= (symbol v) (:resource/query result)))
+              (is (identical? v (requiring-resolve (:resource/query result))))
               (is (= [book chapter pages] ((juxt :source/book :source/chapter :source/pages) result)))
               (is (= (select-keys m fields) (select-keys result fields)))
               (is (not (str/blank? (:resource/name result))))
@@ -80,15 +85,16 @@
           (is (str/includes? (ch/page-text snapshot 9) "ATTRIBUTES"))
           (is (= #{'attribute-effects-table 'attribute-modifier-table}
                  (set (map :table/query (ch/page-tables snapshot 9)))))
-          (is (nil? (ch/page snapshot 261)))
-          (is (= (range 1 21) (map :table/roll (filter :background/free-skill (ch/backgrounds snapshot))))))
+          (is (nil? (ch/page snapshot 261))))
         (testing "Discovery and section order"
           (is (= 12 (count (ch/query-vars {:query/kind :rules}))))
           (is (= 12 (count (set (map (comp :query/chapter meta) queries)))))
           (is (= #{'disciplines 'core-techniques 'techniques 'torching-table 'torching-actions 'psionics-rules
                    'psionic-training-rules 'effort-rules 'system-strain-rules
-                   'core-technique-levels 'technique-effects}
+                   'psionic-abilities}
                  (set (map (comp :name meta) (ch/query-vars {:query/chapter :psionics})))))
+          (is (= #{'core-technique-levels 'technique-effects}
+                 (set (map (comp :name meta) (ch/query-vars {:query/intermediate? true})))))
           (doseq [v (ch/query-vars {:query/kind :rules})
                   :let [{:keys [name] [start end] :query/pages} (meta v)
                         rows (:sections/items (results name))]]
@@ -174,7 +180,7 @@
             (is (= (set (keys by-id))
                    (set (concat (map :table/action rolls)
                                 (map :background/free-action backgrounds)
-                                (mapcat :background/quick-actions backgrounds)
+                                (mapcat #(map :action/ref (:background/quick-actions %)) backgrounds)
                                 (for [q '[bonus-skill-table psychic-skill-table torching-table]
                                       row (:table/rows (results q))]
                                   (:table/action row))))))
@@ -187,10 +193,10 @@
                            (:skill/name row)))
                      (label (:table/action row)))))
             (doseq [bg (concat backgrounds (:table/rows (results 'background-skills-table)))]
-              (is (= (:background/quick-skills bg) (mapv label (:background/quick-actions bg)))))
+              (is (= (:background/quick-skills bg) (mapv (comp label :action/ref) (:background/quick-actions bg)))))
             (doseq [bg backgrounds]
               (is (= (:background/free-skill bg) (label (:background/free-action bg))))
-              (is (some #{(:background/free-action bg)} (:background/quick-actions bg))))
+              (is (some #{(:background/free-action bg)} (map :action/ref (:background/quick-actions bg)))))
             (is (= :training/work-0 (:background/free-action (first (filter #(= "Worker" (:background/name %)) backgrounds)))))
             (is (= standard (:action/skills (by-id :training/any-skill))))
             (is (= #{:skill/stab :skill/punch :skill/shoot} (:action/skills (by-id :training/any-combat))))
@@ -205,7 +211,8 @@
             (is (= [:action/upgrade-skill 0 1]
                    ((juxt :action/type :action/required-level :action/level)
                     (by-id (:table/action (apply max-key :table/roll (:table/rows (results 'bonus-skill-table))))))))
-            (is (= [2 1 1] ((juxt :psychic/picks :psychic/repeat-level :psychic/free-technique-level-on-repeat)
+            (is (= [:class/psychic :ability/psychic-bonus-skills]
+                   ((juxt :class/ref :psychic/selection)
                             (results 'psychic-skill-table))))
             (is (= [:attribute/wisdom :attribute/wisdom :attribute/constitution :attribute/constitution
                     :attribute-group/any-stat :action/no-harm]
@@ -230,24 +237,25 @@
                         rolls (:collection/items training) (:growth/groups growth) growth)))))
 
         (testing "A valid skill cannot hide an unknown alternative"
-          (let [focus {:db/ident :focus/test
-                       :focus/levels {1 "Gain Shoot or Unknown as a bonus skill."}}]
-            (with-redefs [character/foci (constantly {:collection/items #{focus}})]
+          (let [focus {:db/ident :focus/alert :focus/description "Test"
+                       :focus/levels {1 (str "Gain Shoot or Unknown as a bonus skill. You cannot be surprised. "
+                                             "When you roll initiative, roll twice and take the best result.")
+                                      2 "You always act first."}}]
+            (with-redefs [character/focus-profiles (constantly #{focus})]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unrecognized focus bonus"
-                                    (ch/focus-skill-bonuses snapshot))))))
+                                    (ch/focus-benefits snapshot))))))
 
         (testing "Focus bonuses join to skills, creation receipts and advancement costs"
-          (let [catalog (results 'focus-skill-bonuses)
-                bonuses (:collection/items catalog)
+          (let [catalog (results 'focus-benefits)
+                bonuses (filter #(= :ability/bonus-skill (:ability/type %)) (:collection/items catalog))
                 foci (into {} (map (juxt :db/ident identity)) (:collection/items (results 'foci)))
-                options (into {} (map (juxt :focus-bonus/focus :focus-bonus/skills)) bonuses)
+                options (into {} (map (juxt :ability/focus :ability/eligible-skills)) bonuses)
                 creation (:training/rule (results 'training-actions))
                 advancement (results 'focus-advancement-rules)
                 standard (set (map :db/ident (:collection/items (results 'skills))))
                 psychic (set (map :db/ident (:collection/items (results 'psychic-skills))))
                 combat #{:skill/punch :skill/shoot :skill/stab}]
             (is (= 25 (count foci)))
-            (is (= 1 (:focus-bonus/picks catalog)))
             (is (= 21 (count bonuses) (count options)))
             (is (= #{:skill/punch :skill/stab} (options :focus/shocking-assault)))
             (is (= combat (options :focus/close-combatant)))
@@ -255,11 +263,14 @@
             (is (= psychic (options :focus/psychic-training)))
             (is (= #{:focus/unique-gift :focus/die-hard :focus/wild-psychic-talent :focus/ironhide}
                    (set (remove options (keys foci)))))
-            (doseq [{:focus-bonus/keys [focus level skills text]} bonuses]
-              (is (= 1 level))
-              (is (str/starts-with? (get-in foci [focus :focus/levels level]) text))
-              (is (every? (into standard psychic) skills)))
-            (is (= (:db/ident creation) (:focus-bonus/creation-rule catalog)))
+            (doseq [{:ability/keys [focus level eligible-skills description skill-picks
+                                    creation-rule advancement-rule] :db/keys [ident]} bonuses]
+              (is (contains? (:focus/abilities (foci focus)) ident))
+              (is (= 1 level skill-picks))
+              (is (str/starts-with? (get-in foci [focus :focus/levels level]) description))
+              (is (every? (into standard psychic) eligible-skills))
+              (is (= (:db/ident creation) creation-rule))
+              (is (= (:db/ident advancement) advancement-rule)))
             (is (= [[2 5 7 10] 3 true true 4]
                    ((juxt :focus-advancement/character-levels :focus-advancement/skill-points
                           :focus-advancement/waives-minimum-level? :focus-advancement/carries-credit?
@@ -272,9 +283,9 @@
                           [(q [:find ?skill (count-distinct ?id)
                                :in [?bonus ...] ?ids
                                :where
-                               [(get ?bonus :focus-bonus/focus) ?id]
+                               [(get ?bonus :ability/focus) ?id]
                                [(contains? ?ids ?id)]
-                               [(get ?bonus :focus-bonus/skills) [?skill ...]]]
+                               [(get ?bonus :ability/eligible-skills) [?skill ...]]]
                               ?bonuses ?chosen) [[?skill ?receipts]]]
                           [(get ?training :training/receipts) [?receipt ...]]
                           [(get ?receipt :receipt/number) ?receipts]
@@ -286,10 +297,10 @@
                           :in ?catalog ?focus ?rule [?cost ...] ?current
                           :where
                           [(get ?catalog :collection/items) [?bonus ...]]
-                          [(get ?bonus :focus-bonus/focus) ?ref]
+                          [(get ?bonus :ability/focus) ?ref]
                           [(= ?ref ?focus)]
-                          [(get ?bonus :focus-bonus/skills) [?skill ...]]
-                          [(get ?catalog :focus-bonus/advancement-rule) ?id]
+                          [(get ?bonus :ability/eligible-skills) [?skill ...]]
+                          [(get ?bonus :ability/advancement-rule) ?id]
                           [(get ?rule :db/ident) ?id]
                           [(get ?rule :focus-advancement/skill-points) ?points]
                           [(inc ?current) ?next]
@@ -300,44 +311,59 @@
         (testing "Full class progression and Adventurer options"
           (let [classes (into {} (map (juxt :db/ident identity)) (:collection/items (results 'classes)))
                 abilities (:collection/items (results 'class-abilities))
-                by-class (into {} (map (juxt :ability/class identity)) abilities)
+                by-class (group-by :ability/class abilities)
+                ability (into {} (map (juxt :db/ident identity)) abilities)
                 adventurer (classes :class/adventurer)
-                partials (set (map :db/ident (:class/partial-classes adventurer)))
+                partials (set (map :db/ident (:collection/items (results 'partial-classes))))
                 rules (results 'class-advancement-rules)]
             (is (= #{:class/expert :class/psychic :class/warrior :class/adventurer} (set (keys classes))))
-            (is (= 2 (:class/partial-picks adventurer)))
+            (is (= 2 (:ability/picks (ability :ability/adventurer-partial-classes))))
             (is (= #{:class/partial-expert :class/partial-psychic :class/partial-warrior} partials))
-            (is (= 6 (count abilities)))
-            (is (= (into partials (keys (dissoc classes :class/adventurer))) (set (keys by-class))))
+            (is (= 17 (count abilities) (count ability)))
+            (is (= #{:ability/adventurer-partial-classes} (:class/abilities adventurer)))
+            (doseq [profile (concat (vals classes)
+                                    (:collection/items (results 'partial-classes)))
+                    :let [entries (by-class (:db/ident profile))]]
+              (is (= (:class/abilities profile) (set (map :db/ident entries))))
+              (is (= (range 1 (inc (count entries))) (sort (map :ability/order entries))))
+              (is (every? #(and (:ability/type %) (not (str/blank? (:ability/description %)))) entries)))
+            (is (= (into partials (keys classes)) (set (keys by-class))))
             (doseq [[id c] classes]
+              (is (= "1d6" (:class/starting-hp-roll c)))
               (is (= [1 :attribute/constitution] ((juxt :class/hp-minimum :class/hp-modifier) c)))
               (is (= (if (= id :class/warrior) ["1d6+2" 1 1] ["1d6" 0 2])
-                     ((juxt :class/starting-hp-roll :class/starting-attack-bonus :class/attack-level-divisor) c))))
+                     ((juxt :class/printed-hp-roll :class/starting-attack-bonus :class/attack-level-divisor) c))))
             (is (= ["d6" 1 1 3 1 4]
                    ((juxt :advancement/hit-die :advancement/minimum-per-die :advancement/minimum-hp-gain
                           :advancement/skill-points :advancement/reserved-psychic-points
                           :advancement/skill-maximum) rules)))
-            (is (= 1 (:warrior/uses-per-scene (by-class :class/warrior))))
-            (is (nil? (:warrior/uses-per-scene (by-class :class/partial-warrior))))
-            (is (= 1 (:expert/failed-check-rerolls-per-scene (by-class :class/expert))))
-            (is (nil? (:expert/failed-check-rerolls-per-scene (by-class :class/partial-expert))))
+            (is (= #{:ability/warrior-combat-luck :ability/expert-skill-reroll}
+                   (into #{} (comp (filter #(= 1 (:ability/uses-per-scene %))) (map :db/ident)) abilities)))
+            (let [luck (ability :ability/warrior-combat-luck)]
+              (is (= [:action/instant true true true]
+                     ((juxt :ability/action :ability/negate-hit? :ability/convert-miss? :ability/after-roll?) luck)))
+              (is (str/includes? (:ability/description luck) "hits on a vehicle"))
+              (is (not (contains? luck :ability/hp-per-level))))
+            (is (:ability/keep-better? (ability :ability/expert-skill-reroll)))
             (doseq [id [:class/warrior :class/partial-warrior]]
-              (is (= [:focus/combat 2] ((juxt :ability/focus-category :ability/hp-per-level) (by-class id)))))
+              (is (= [:focus/combat] (keep :ability/focus-category (by-class id))))
+              (is (= [2] (keep :ability/hp-per-level (by-class id)))))
             (doseq [id [:class/expert :class/partial-expert]]
-              (is (= [:focus/non-combat 1] ((juxt :ability/focus-category :ability/extra-skill-points-per-level)
-                                            (by-class id))))
-              (is (= (disj (set (map :db/ident (:collection/items (results 'skills))))
-                           :skill/stab :skill/punch :skill/shoot)
-                     (:ability/eligible-skills (by-class id)))))
-            (is (= [2 false 1] ((juxt :psychic/skill-picks :psychic/restricted?
-                                      :psychic/free-technique-level-on-repeat) (by-class :class/psychic))))
-            (is (= [1 true :psychic/initial-discipline]
-                   ((juxt :psychic/skill-picks :psychic/restricted? :psychic/effort-skill)
-                    (by-class :class/partial-psychic))))
-            (doseq [id (:advancement/psychic-classes rules)]
-              (is (= [1 1 #{:attribute/constitution :attribute/wisdom}]
-                     ((juxt :psychic/effort-base :psychic/effort-minimum :psychic/best-modifier-from)
-                      (by-class id)))))
+              (is (= [:focus/non-combat] (keep :ability/focus-category (by-class id))))
+              (is (= [1] (keep :ability/extra-skill-points-per-level (by-class id))))
+              (is (= [(disj (set (map :db/ident (:collection/items (results 'skills))))
+                            :skill/stab :skill/punch :skill/shoot)]
+                     (keep :ability/eligible-skills (by-class id)))))
+            (is (false? (:psychic/restricted? (ability :ability/psychic-disciplines))))
+            (is (= [2 1] ((juxt :psychic/skill-picks :psychic/free-technique-level-on-repeat)
+                          (ability :ability/psychic-bonus-skills))))
+            (is (= [1 true] ((juxt :psychic/skill-picks :psychic/restricted?)
+                             (ability :ability/partial-psychic-bonus-skills))))
+            (doseq [[id source] [[:ability/psychic-effort :psychic/highest]
+                                 [:ability/partial-psychic-effort :psychic/initial-discipline]]]
+              (is (= [1 1 #{:attribute/constitution :attribute/wisdom} source]
+                     ((juxt :psychic/effort-base :psychic/effort-minimum :psychic/best-modifier-from
+                            :psychic/effort-skill) (ability id)))))
             ;; Page 56. The Partial Warrior increments are cumulative.
             (is (= #{[1 1] [4 3] [5 4]}
                    (d/q '[:find ?level ?bonus
@@ -353,20 +379,36 @@
                           [(get ?ability :ability/attack-bonus) ?increment]
                           [(* ?increases ?increment) ?extra]
                           [(+ ?base ?extra) ?bonus]]
-                        adventurer (by-class :class/partial-warrior) [1 4 5])))))
+                        adventurer (ability :ability/partial-warrior-attack-bonus) [1 4 5])))))
 
         (testing "Every printed focus level has a matching benefit"
           (let [foci (into {} (map (juxt :db/ident identity)) (:collection/items (results 'foci)))
                 rules (results 'focus-selection-rules)
                 benefits (:collection/items (results 'focus-benefits))
-                by-level (into {} (map (juxt (juxt :focus-benefit/focus :focus-benefit/level) identity)) benefits)
+                grants (group-by (juxt :ability/focus :ability/level) benefits)
+                by-level (update-vals grants #(apply merge %))
                 training (foci :focus/psychic-training)
                 wild (foci :focus/wild-psychic-talent)]
             (is (= [1 true true 1] ((juxt :focus/starting-levels :focus/levels-stack?
                                           :focus/extra-pick-can-upgrade? :focus/default-picks-per-focus) rules)))
-            (is (= 48 (count benefits) (count by-level)))
-            (doseq [[id focus] foci [level text] (:focus/levels focus)]
-              (is (= text (:focus-benefit/text (by-level [id level])))))
+            (is (= 48 (count grants)))
+            (is (= 99 (count benefits) (count (set (map :db/ident benefits)))))
+            (is (empty? (:focus/abilities (foci :focus/unique-gift))))
+            (doseq [[id focus] foci]
+              (is (= (:focus/abilities focus)
+                     (into #{} (comp (filter #(= id (:ability/focus %))) (map :db/ident)) benefits))))
+            (doseq [[id focus] foci [level text] (:focus/levels focus)
+                    :let [xs (sort-by :ability/order (grants [id level]))]]
+              (is (= (range 1 (inc (count xs))) (map :ability/order xs)))
+              (is (every? :ability/type xs))
+              (is (= text (str/join " " (map :ability/description xs))) (str id " " level)))
+            (let [[reload miss] (sort-by :ability/order (grants [:focus/gunslinger 2]))]
+              (is (= [:ability/reload :ability/miss-damage] (map :ability/type [reload miss])))
+              (is (nil? (:miss/damage reload)))
+              (is (nil? (:ability/uses-per-round miss)))
+              (is (= "1d4" (:miss/damage miss))))
+            (is (= :focus/gunslinger (:thrown/incompatible-focus (foci :focus/armsman))))
+            (is (= :focus/armsman (:thrown/incompatible-focus (foci :focus/gunslinger))))
             (is (:focus/gm-defined? (foci :focus/unique-gift)))
             (is (:focus/repeatable-for-different-skills? (foci :focus/specialist)))
             (is (= #{:class/psychic :class/partial-psychic}
@@ -390,7 +432,6 @@
             (doseq [[focus level field expected]
                     [[:focus/alert 1 :initiative/rolls 2]
                      [:focus/alert 2 :initiative/first? true]
-                     [:focus/armsman 1 :thrown/incompatible-focus :focus/gunslinger]
                      [:focus/armsman 2 :miss/damage "1d4"]
                      [:focus/assassin 1 :surprise/automatic-hit-at-point-blank? true]
                      [:focus/assassin 2 :execution/split-move? true]
@@ -401,11 +442,10 @@
                      [:focus/connected 2 :contacts/meetings-per-session 1]
                      [:focus/diplomat 1 :check/reroll-face 1]
                      [:focus/diplomat 2 :reaction/minimum-seconds 30]
-                     [:focus/gunslinger 1 :thrown/incompatible-focus :focus/armsman]
-                     [:focus/gunslinger 2 :reload/uses-per-round 1]
+                     [:focus/gunslinger 2 :ability/uses-per-round 1]
                      [:focus/hacker 1 :check/dice "3d6"]
                      [:focus/hacker 2 :hack/duration-die "1d4"]
-                     [:focus/healer 1 :stabilize/action :action/on-turn]
+                     [:focus/healer 1 :ability/action :action/on-turn]
                      [:focus/healer 2 :first-aid/die "1d6"]
                      [:focus/henchkeeper 1 :henchmen/levels-per-henchman 3]
                      [:focus/henchkeeper 2 :henchmen/profile "Martial Humans"]
@@ -436,8 +476,8 @@
                           :in ?focus [?bonus ...] [?ability ...] ?initial
                           :where
                           [(get ?focus :db/ident) ?id]
-                          [(get ?bonus :focus-bonus/focus) ?id]
-                          [(get ?bonus :focus-bonus/skills) [?skill ...]]
+                          [(get ?bonus :ability/focus) ?id]
+                          [(get ?bonus :ability/eligible-skills) [?skill ...]]
                           [(get ?focus :focus/required-classes) [?class ...]]
                           [(get ?ability :ability/class) ?class]
                           [(get ?ability :psychic/restricted?) ?restricted]
@@ -445,7 +485,7 @@
                           (or-join [?restricted ?limited ?skill]
                             [(false? ?restricted)]
                             (and [(true? ?restricted)] [(true? ?limited)] [(= ?skill ?initial)]))]
-                        training (:collection/items (results 'focus-skill-bonuses))
+                        training (:collection/items (results 'focus-benefits))
                         (:collection/items (results 'class-abilities)) :skill/telepathy)))))
 
         (testing "Psionic rules and technique identities"
@@ -456,8 +496,8 @@
                 skills (set (map :db/ident (:collection/items (results 'psychic-skills))))
                 cores (:collection/items (results 'core-techniques))
                 powers (:collection/items (results 'techniques))
-                levels (:collection/items (results 'core-technique-levels))
-                effects (:collection/items (results 'technique-effects))
+                levels (:collection/items (ch/core-technique-levels snapshot))
+                effects (:collection/items (ch/technique-effects snapshot))
                 by-id (into {} (map (juxt :technique-effect/technique identity)) effects)
                 by-level (into {} (map (juxt (juxt :technique-level/technique :technique/level) identity)) levels)
                 ids (set (map :db/ident (concat cores powers)))]
@@ -570,12 +610,12 @@
                    (d/q '[:find ?pair
                           :in [?effect ...] [?save ...]
                           :where
-                          [(get ?effect :technique-effect/technique) ?technique]
+                          [(get ?effect :ability/technique) ?technique]
                           [(= ?technique :technique/telepathic-assault)]
                           [(get ?effect :technique/save) ?id]
                           [(get ?save :db/ident) ?id]
                           [(get ?save :save/best-modifier-from) ?pair]]
-                        (:collection/items (results 'technique-effects)) (:collection/items saves))))
+                        (:collection/items (results 'psionic-abilities)) (:collection/items saves))))
             (is (= 4 (count types)))
             (is (= 11 (count actions)))
             (is (every? types (map :combat-action/type actions)))
@@ -586,22 +626,35 @@
             (is (= -1 (:check/untrained-penalty (results 'skill-check-rules))))
             (is (= 3 (:falling/full-meters-per-die (results 'falling-rules))))))
 
-        (testing "Structured combat data preserves every original stat row"
-          (doseq [[source derived] '[[melee-weapons melee-weapon-effects]
-                                     [ranged-weapons ranged-weapon-effects]
-                                     [heavy-weapons heavy-weapon-effects]
-                                     [hulls hull-crew]
-                                     [ship-weapons ship-weapon-qualities]
-                                     [npcs human-combat]
-                                     [robots robot-combat]
-                                     [beasts beast-combat]
-                                     [faction-assets asset-combat]]
+        (testing "Catalog rows link to definitions that retain every printed field"
+          (doseq [[source derived ref]
+                  '[[melee-weapons melee-weapon-effects :weapon/ref]
+                    [ranged-weapons ranged-weapon-effects :weapon/ref]
+                    [heavy-weapons heavy-weapon-effects :weapon/ref]
+                    [armor-items armor-effects :armor/ref]
+                    [drones drone-ranges :drone/ref]
+                    [cyberware cyberware-effects :cyberware/ref]
+                    [drone-fittings drone-fitting-effects :drone-fitting/ref]
+                    [hulls hull-crew :hull/ref]
+                    [ship-fittings ship-fitting-effects :ship-fitting/ref]
+                    [ship-defenses ship-defense-effects :ship-defense/ref]
+                    [ship-weapons ship-weapon-qualities :ship-weapon/ref]
+                    [npcs human-combat :npc/combat]
+                    [robots robot-combat :npc/combat]
+                    [beasts beast-combat :npc/combat]
+                    [faction-assets asset-combat :asset/ref]]
                   :let [table (results source)
                         rows (or (:table/rows table) (mapcat :table/rows (:table/tables table)))
-                        items (:collection/items (results derived))]]
+                        items (:collection/items (results derived))
+                        index (into {} (map (juxt :db/ident identity)) items)]]
             (testing (str derived)
-              (is (= (count rows) (count items)))
-              (is (= (set rows) (set (map #(select-keys % (keys (first rows))) items)))))))
+              (is (= (count rows) (count items) (count index)))
+              (is (= (set (map ref rows)) (set (keys index))))
+              (doseq [row rows
+                      :let [original (dissoc row ref)
+                            definition (index (ref row))]]
+                (is (not (contains? definition ref)))
+                (is (= original (select-keys definition (keys original))))))))
         (testing "Equipment, starships and opponents"
           (let [items (fn [k] (:collection/items (results k)))
                 ranged (items 'ranged-weapon-effects)
@@ -633,9 +686,12 @@
                                     (results 'star-placement-rules))))
           (is (= 2 (:world/recommended-tags (results 'world-tag-rules))))
           (is (= 3 (:experience/basic-per-member (results 'experience-award-rules))))
-          (is (= ["2d6" "2d6+1" 1000 -1]
-                 ((juxt :trade/purchase-dice :trade/sale-dice :trade/expensive-multiplier
-                        :trade/bargaining-risk-modifier) (results 'quick-trade-rules)))))
+          (let [trade (results 'quick-trade-rules)]
+            (is (= 1000 (:trade/expensive-multiplier trade)))
+            (is (= #{[:trade/purchase "2d6" -1] [:trade/sale "2d6+1" -1]}
+                   (set (map (juxt :trade/type :trade/price-dice
+                                   #(get-in % [:trade/risk :trade/bargaining-risk-modifier]))
+                             (:trade/deals trade)))))))
 
         (testing "Discover the defining Vars once and retain metadata on qualified symbols"
           (let [symbols (ch/query-symbols {})]
@@ -656,17 +712,17 @@
                         items (:collection/items (results effects))]]
             (testing (str catalog)
               (is (= (count rows) (count items) (count (set (map field items)))))
-              (is (= (set rows) (set (map #(select-keys % (keys (first rows))) items))))
               (is (every? #(not (str/blank? (text %))) items))))
           (let [by-id (fn [query] (into {} (map (juxt :db/ident identity)) (:collection/items (results query))))
                 implants (by-id 'cyberware-effects)
+                grants (by-id 'cyberware-abilities)
                 fittings (by-id 'drone-fitting-effects)
                 ships (:collection/items (results 'ship-fitting-effects))]
             (is (= "Holoskin Emitter" (:cyberware/heading (implants :cyberware/holoskin-emitters))))
             (is (= "Immunofiltration Systems" (:cyberware/heading (implants :cyberware/immunofiltration-system))))
             (is (not (str/includes? (:cyberware/description (implants :cyberware/body-sculpting)) "Cost Strain")))
-            (is (= [2 1] ((juxt :strain/per-reroll :reroll/maximum) (implants :cyberware/twitchlock-actuators))))
-            (is (= :action/move (:drone/command-action (implants :cyberware/drone-control-link))))
+            (is (= [2 1] ((juxt :strain/per-reroll :reroll/maximum) (grants :ability/cyberware-twitchlock-actuators-reroll))))
+            (is (= :action/move (:ability/action (grants :ability/cyberware-drone-control-link-command))))
             (is (= :action/main (:drone/action (results 'drone-combat-rules))))
             (is (contains? fittings (:mount/requires (fittings :drone-fitting/weapon-fitting))))
             (is (= #{2 3 4 5 6} (set (keep :drive/rating ships))))
@@ -744,7 +800,7 @@
 
         (testing "The complete game database can be reopened and queried without the PDF"
           (let [dir (temp-dir)
-                records (mapv #(results (:name (meta %))) queries)]
+                records (mapv by-var queries)]
             (try
               (let [edition (db/publish-resources! dir records)]
                 (is (= edition (db/publish-resources! dir records))))
@@ -752,18 +808,216 @@
                 (try
                   (let [db (d/db game)]
                     (is (= (count records) (count (d/datoms db :ave :resource/query))))
-                    (is (= 541 (count (d/datoms db :ave :db/ident))))
+                    (is (= 1201 (count (d/datoms db :ave :db/ident))))
+                    (is (= (set (ch/query-symbols {}))
+                           (set (d/q '[:find [?q ...] :where [_ :resource/query ?q]] db))))
+                    (testing "Both background tables point to the same twenty profiles"
+                      (let [rows (d/q '[:find ?roll ?name ?short ?long ?free
+                                        :where
+                                        [?t :table/name "Background"]
+                                        [?t :table/rows ?rows]
+                                        [?rows :schema/items ?row]
+                                        [?row :table/roll ?roll]
+                                        [?row :background/name ?name]
+                                        [?row :background/description ?short]
+                                        [?row :background/ref ?bg]
+                                        [?bg :background/name ?name]
+                                        [?bg :background/description ?long]
+                                        [?bg :background/free-action ?action]
+                                        [?action :db/ident ?free]
+                                        [?quick :background/ref ?bg]
+                                        [?quick :background/quick-actions ?item]
+                                        [?item :action/ref ?action]] db)]
+                        (is (= 20 (count rows) (count (set (map second rows)))))
+                        (is (= (range 1 21) (sort (map first rows))))
+                        (is (every? (fn [[_ _ short long]] (< 0 (count short) (count long))) rows))))
+                    (testing "Quick actions retain order in both sources, including the free skill once"
+                      (let [entries (d/q '[:find ?parent ?name ?i ?ident
+                                           :where
+                                           [?parent :background/quick-actions ?slot]
+                                           [?parent :background/name ?name]
+                                           [?slot :schema/index ?i]
+                                           [?slot :action/ref ?action]
+                                           [?action :db/ident ?ident]] db)
+                            profiles (:collection/items (results 'background-details))]
+                        (is (= 120 (count entries)))
+                        (is (= (frequencies (for [bg (concat profiles (:table/rows (results 'background-skills-table)))
+                                                  [i a] (map-indexed vector (:background/quick-actions bg))]
+                                              [(:background/name bg) i (:action/ref a)]))
+                               (frequencies (map rest entries))))
+                        (doseq [bg profiles]
+                          (is (= 1 (count (filter #{(:background/free-action bg)}
+                                                  (map :action/ref (:background/quick-actions bg)))))))))
+                    (testing "A named skill and its training action lead to the same definition"
+                      (is (= 25 (count (d/q '[:find ?row
+                                              :where
+                                              [?row :skill/ref ?skill]
+                                              [?row :skill/name ?name]
+                                              [?skill :skill/name ?name]
+                                              [?row :table/action ?action]
+                                              [?action :action/skills ?skill]] db))))
+                      (is (= #{[2 1 1]}
+                             (d/q '[:find ?picks ?level ?technique
+                                    :where
+                                    [?table :psychic/selection ?grant]
+                                    [?table :class/ref ?class]
+                                    [?class :class/abilities ?grant]
+                                    [?grant :psychic/skill-picks ?picks]
+                                    [?grant :psychic/repeat-level ?level]
+                                    [?grant :psychic/free-technique-level-on-repeat ?technique]] db))))
+                    (testing "The Soldier carries 80 rounds for a 30-round rifle and a TL0 backpack"
+                      (is (= #{[100 "1d12" 30 80 0 5 1]}
+                             (d/q '[:find ?credits ?damage ?capacity ?rounds ?tl ?cost ?enc
+                                    :where
+                                    [?package :db/ident :equipment-package/soldier]
+                                    [?package :equipment-package/credits ?credits]
+                                    [?package :equipment-package/items ?weapon]
+                                    [?weapon :item/ref ?rifle]
+                                    [?rifle :db/ident :weapon/combat-rifle]
+                                    [?rifle :damage/dice ?damage]
+                                    [?rifle :magazine/rounds ?capacity]
+                                    [?package :equipment-package/items ?ammo]
+                                    [?ammo :item/unit :unit/round]
+                                    [?ammo :item/count ?rounds]
+                                    [?package :equipment-package/items ?pack]
+                                    [?pack :item/ref ?backpack]
+                                    [?pack :item/tl ?tl]
+                                    [?backpack :db/ident :equipment/backpack]
+                                    [?backpack :equipment/variants ?variants]
+                                    [?variants :schema/items ?variant]
+                                    [?variant :variant/tl ?tl]
+                                    [?variant :variant/cost ?cost]
+                                    [?variant :variant/enc ?enc]] db)))
+                      (is (str/starts-with?
+                           (d/q '[:find ?text .
+                                  :where
+                                  [?p :db/ident :equipment-package/soldier]
+                                  [?p :equipment-package/items ?item]
+                                  [?item :item/ref ?device]
+                                  [?device :db/ident :equipment/compad]
+                                  [?device :section/page 71]
+                                  [?device :equipment/description ?text]] db)
+                           "One of a host")))
+                    (testing "Adventurer offers three options and grants none automatically"
+                      (is (= #{[:class/partial-warrior 2] [:class/partial-expert 2] [:class/partial-psychic 2]}
+                             (d/q '[:find ?id ?picks
+                                    :where
+                                    [?c :db/ident :class/adventurer]
+                                    [?c :class/abilities ?choice]
+                                    [?choice :ability/picks ?picks]
+                                    [?choice :ability/partial-classes ?option]
+                                    [?option :db/ident ?id]] db))))
+                    (questions/check-game db)
+                    (psionics/check-game db)
+                    (testing "Intermediate mechanics stay out of the edition"
+                      (is (empty? (d/datoms db :ave :technique-effect/technique)))
+                      (is (empty? (d/datoms db :ave :technique-level/technique)))
+                      (is (= 3 (count (d/datoms db :ave :psychic/effort-bonus)))))
+                    (testing "An action can be looked up the same way across chapters"
+                      (is (= #{[:ability/gunslinger-2-reload :action/on-turn]
+                               [:ability/warrior-combat-luck :action/instant]
+                               [:ability/cyberware-drone-control-link-command :action/move]
+                               [:ability/stutterjump-3-negate-hit :action/instant]}
+                             (d/q '[:find ?grant ?timing
+                                    :in $ [?grant ...]
+                                    :where [?g :db/ident ?grant]
+                                           [?g :ability/action ?a]
+                                           [?a :db/ident ?timing]]
+                                  db [:ability/gunslinger-2-reload :ability/warrior-combat-luck
+                                      :ability/cyberware-drone-control-link-command
+                                      :ability/stutterjump-3-negate-hit]))))
+                    (testing "Snap Attack offers a choice of two attacks"
+                      (is (= #{[:combat-action/make-a-melee-attack 1]
+                               [:combat-action/make-a-ranged-attack 1]}
+                             (d/q '[:find ?option ?n
+                                    :where [?owner :db/ident :combat-action/make-a-snap-attack]
+                                           [?owner :combat-action/abilities ?grant]
+                                           [?grant :attack/count ?n]
+                                           [?grant :attack/options ?action]
+                                           [?action :db/ident ?option]] db))))
+                    (testing "All links to definitions are declared refs"
+                      (let [entities (filter map? (tree-seq coll? seq records))
+                            ids (into #{} (for [m entities [k v] m :when (= :db/ident k)] v))]
+                        (is (= {}
+                               (frequencies
+                                (for [m entities [attr value] m
+                                      :when (and (not= :db/ident attr)
+                                                 (not (resources/reference-attributes attr)))
+                                      target (if (or (set? value) (vector? value)) value [value])
+                                      :when (and (keyword? target) (ids target))]
+                                  attr))))))
+                    (testing "Cross-chapter links survive publication as refs"
+                      (is (= 88 (count (d/q '[:find ?entry :where
+                                              [?ship :ship/loadout ?loadout]
+                                              [?loadout :schema/items ?entry]
+                                              [?entry :installation/component ?component]
+                                              [?component :db/ident _]] db))))
+                      (is (= 1636 (count (d/q '[:find ?option :where
+                                                [?row :world-tag/ref ?tag]
+                                                [?tag :world-tag/suggestions ?options]
+                                                [?options :schema/items ?option]
+                                                [?option :suggestion/text _]] db))))
+                      (doseq [[edge n] {:ability/technique 118 :ability/cyberware 46
+                                        :ability/equipment-mod 14 :ability/combat-action 12}]
+                        (is (= n (count (d/q '[:find ?grant :in $ ?edge :where
+                                               [?grant ?edge ?owner] [?owner :db/ident _]]
+                                             db edge))) (str edge)))
+                      (doseq [[attribute expected] {:crisis/ref 10 :crisis/save 1 :crew/no-npc-save 1
+                                                    :mishap/recheck 3 :healing/add-skill 1 :stim/unwilling-save 1
+                                                    :purchase/granted-asset 1 :attack/during 1 :homeworld/inherits 1}]
+                        (is (= :db.type/ref (get-in (d/schema game) [attribute :db/valueType])) (str attribute))
+                        (is (= expected (count (d/q '[:find ?source ?id :in $ ?attr
+                                                      :where [?source ?attr ?entity] [?entity :db/ident ?id]]
+                                                    db attribute))) (str attribute)))
+                      (let [holdings (d/q '[:find ?holding ?owner :where
+                                             [?holding :holding/faction ?f]
+                                             [?f :db/ident ?owner]
+                                             [?f :faction/tag ?tag]
+                                             [?holding :holding/tag ?tag]
+                                             [?holding :holding/asset ?asset]
+                                             [?asset :asset/name _]] db)]
+                        (is (= 30 (count holdings)))
+                        (is (= 8 (count (set (map second holdings))))))
+                      (is (= #{[:ability/shock-immunity :duration/current-round]
+                               [:ability/armor :duration/until-next-turn]}
+                             (d/q '[:find ?type ?duration :where
+                                    [?a :db/ident :combat-action/total-defense]
+                                    [?a :combat-action/abilities ?g]
+                                    [?g :ability/combat-action ?a]
+                                    [?g :ability/type ?type]
+                                    [?g :ability/duration ?duration]] db))))
+                    (is (= 99 (count (d/q '[:find ?a :where
+                                             [?f :focus/abilities ?a]
+                                             [?a :ability/focus ?f]] db))))
+                    (is (= #{[:ability/reload 1] [:ability/miss-damage 2]}
+                           (d/q '[:find ?type ?order :where
+                                  [?f :db/ident :focus/gunslinger]
+                                  [?f :focus/abilities ?a]
+                                  [?a :ability/level 2]
+                                  [?a :ability/type ?type]
+                                  [?a :ability/order ?order]] db)))
+                    (is (= #{[:class/warrior 2 :ability/combat-luck]
+                             [:class/expert 2 :ability/skill-reroll]}
+                           (d/q '[:find ?class ?order ?type
+                                  :where
+                                  [?c :class/abilities ?a]
+                                  [?a :ability/class ?c]
+                                  [?c :db/ident ?class]
+                                  [?a :ability/order ?order]
+                                  [?a :ability/type ?type]
+                                  [?a :ability/uses-per-scene 1]] db)))
                     (is (= 329 (count (d/q '[:find ?row :where
                                               [?row :table/action ?a] [?a :db/ident _]] db))))
                     (is (= #{["Sniper" 1] ["Gunslinger" 1] ["Close Combatant" 3]}
                            (set (d/q '[:find ?name (count ?option)
                                        :where
-                                       [?b :focus-bonus/skills ?s] [?s :db/ident :skill/shoot]
-                                       [?b :focus-bonus/skills ?option]
-                                       [?b :focus-bonus/focus ?f] [?f :focus/name ?name]] db))))
+                                       [?b :ability/eligible-skills ?s] [?s :db/ident :skill/shoot]
+                                       [?b :ability/eligible-skills ?option]
+                                       [?f :focus/abilities ?b]
+                                       [?b :ability/focus ?f] [?f :focus/name ?name]] db))))
                     (is (= #{[:attribute/wisdom] [:attribute/charisma]}
                            (d/q '[:find ?name :where
-                                  [?e :technique-effect/technique ?t]
+                                  [?e :ability/technique ?t]
                                   [?t :db/ident :technique/telepathic-assault]
                                   [?e :technique/save ?save]
                                   [?save :save/best-modifier-from ?attribute]
@@ -840,7 +1094,8 @@
                           (:table/result %))
                        (mapcat :table/rows (:table/tables (results 'creature-tables))))))
           (is (= (:table/rows (results 'world-tag-index))
-                 (set (map #(select-keys % [:world-tag/name :table/roll]) (:collection/items (results 'world-tags))))))
+                 (into #{} (map #(assoc (select-keys % [:world-tag/name :table/roll]) :world-tag/ref (:db/ident %)))
+                       (:collection/items (results 'world-tags)))))
           (is (= 100 (count (:table/rows (results 'adventure-seeds)))))
           (is (= 20 (count (:table/rows (results 'alien-lenses)))))
           (is (= 20 (count (:table/tables (results 'name-generators)))))
@@ -907,3 +1162,43 @@
         (db/retract-resources! conn)
         (is (= before (vec (d/datoms (d/db conn) :eav)))))
       (finally (d/close conn) (delete-temp! dir)))))
+
+(deftest upgrade-class-ability-references
+  (let [conn (d/create-conn nil {:swn/derived {:db/valueType :db.type/boolean}
+                                 :class/abilities {:db/valueType :db.type/ref}})
+        records [{:resource/query 'classes :class/abilities #{:ability/a :ability/b}}
+                 {:resource/query 'abilities :collection/items #{{:db/ident :ability/a} {:db/ident :ability/b}}}]]
+    (try
+      (d/transact! conn [[:db/add -1 :class/abilities -2] [:db/add -2 :old/text "Old heading"]])
+      (with-redefs [resources/extract (constantly records)]
+        (is (thrown? clojure.lang.ExceptionInfo (db/transact-resources! conn)))
+        (let [edge (first (d/datoms (d/db conn) :ave :class/abilities))]
+          (d/transact! conn [[:db/add (:e edge) :swn/derived true]
+                             [:db/add (:v edge) :swn/derived true]]))
+        (db/transact-resources! conn)
+        (is (= 2 (count (d/datoms (d/db conn) :ave :class/abilities))))
+        (is (empty? (d/datoms (d/db conn) :ave :old/text))))
+      (finally (d/close conn)))))
+
+(deftest upgrade-keyword-references
+  (let [conn (d/create-conn nil {:swn/derived {:db/valueType :db.type/boolean}
+                                 :crisis/ref {:db/valueType :db.type/keyword}})
+        records [{:resource/query 'crises :db/ident :crisis/fire}
+                 {:resource/query 'effects :crisis/ref :crisis/fire}]]
+    (try
+      (d/transact! conn [[:db/add 1 :crisis/ref :crisis/fire]])
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Incompatible resource schema"
+                            (db/replace-resources! conn records)))
+      (is (= :crisis/fire (:v (first (d/datoms (d/db conn) :ave :crisis/ref)))))
+      (d/transact! conn [[:db/add 1 :swn/derived true]])
+      (testing "Failed replacement rolls back both the retractions and the schema"
+        (let [prepared (resources/prepare records)]
+          (with-redefs [resources/prepare (constantly (update prepared :tx-data conj
+                                                             [:db/add -99 :crisis/ref [:db/ident :missing/id]]))]
+            (is (thrown? Exception (db/replace-resources! conn records)))))
+        (is (= :db.type/keyword (get-in (d/schema conn) [:crisis/ref :db/valueType])))
+        (is (= :crisis/fire (:v (first (d/datoms (d/db conn) :ave :crisis/ref))))))
+      (db/replace-resources! conn records)
+      (is (= #{[:crisis/fire]} (d/q '[:find ?id :where [?e :crisis/ref ?r] [?r :db/ident ?id]]
+                                   (d/db conn))))
+      (finally (d/close conn)))))

@@ -1,19 +1,16 @@
 (ns com.shc.stars-without-numbers.chapters.psionics
-  (:require [clojure.string :as str]
+  (:require [clojure.set :as set]
+            [clojure.string :as str]
             [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource paragraphs prose table dice-table label-ident level-query
+             :refer [resource paragraphs prose dice-table label-ident level-query
                      level-pattern cell-value section-query]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Psionics
 
@@ -147,6 +144,7 @@
   "The printed level text and the facts it introduces. Range comparisons use meters."
   {:query/book :stars-without-number :query/chapter :psionics
    :query/pages [32 43] :query/kind :entities
+   :query/intermediate? true
    :resource/kind :collection :resource/entity :technique-level :resource/name "Core Technique"}
   [db]
   (let [items
@@ -250,6 +248,7 @@
    An augment's surcharge is independent of its underlying power's cost."
   {:query/book :stars-without-number :query/chapter :psionics
    :query/pages [32 43] :query/kind :entities
+   :query/intermediate? true
    :resource/kind :collection :resource/entity :technique-effect
    :resource/name "Psionic Powers and Techniques"}
   [db]
@@ -821,6 +820,330 @@
 (comment
   (technique-effects db))
 
+(defn psionic-abilities
+  "Independent grants at their printed skill levels. A cost applies once to
+   the ability carrying it. Choices share their parent's targeting limits."
+  {:query/book :stars-without-number :query/chapter :psionics
+   :query/pages [32 43] :query/kind :entities
+   :resource/kind :collection :resource/entity :ability
+   :resource/name "Psionic Powers and Techniques"}
+  [db]
+  (let [items
+        (d/q '[:find (distinct ?entry) .
+               :in [?row ...] ?profiles ?refinement ?manipulation ?armory ?stutterjump ?rename
+               :where
+               [(get ?row :section/page) ?page]
+               (or-join [?row ?profiles ?id ?level ?text ?facts]
+                 (and [(get ?row :technique-level/technique) ?id]
+                      [(get ?row :technique/level) ?level]
+                      [(get ?row :technique-level/text) ?text]
+                      [(dissoc ?row :technique-level/technique :technique-level/text :technique/level) ?facts])
+                 (and [(get ?row :technique-effect/technique) ?id]
+                      [(get ?profiles ?id) ?profile]
+                      [(get ?profile :technique/level) ?level]
+                      [(get ?profile :technique/description) ?text]
+                      [(dissoc ?row :technique-effect/technique) ?facts]))
+               [(name ?id) ?technique]
+               [(str ?technique "-" ?level "-") ?prefix]
+               (or-join [?id ?text ?level ?facts ?prefix ?grants]
+                 (and [(= ?id :technique/psychic-refinement)]
+                      [(get ?facts :refinement/psionic-save-bonus) ?bonus]
+                      [(clojure.string/split ?text ?refinement) [?sense ?save]]
+                      (or-join [?level ?facts ?detection]
+                        (and [(zero? ?level)]
+                             [(hash-map :ability/type :ability/detect-power-use
+                                        :refinement/detect-power-use? true) ?detection])
+                        (and [(= 2 ?level)]
+                             [(get ?facts :refinement/inspection-rounds) ?rounds]
+                             [(hash-map :ability/type :ability/inspection
+                                        :refinement/inspection-rounds ?rounds) ?detection]))
+                      [(vector (assoc ?detection :ability/description ?sense)
+                               (hash-map :ability/type :ability/psionic-save :ability/description ?save
+                                         :ability/cumulative? false :refinement/psionic-save-bonus ?bonus)) ?grants])
+                 (and [(= ?id :technique/psychic-refinement)]
+                      [(contains? ?facts :psychic/effort-bonus)]
+                      [(vector (assoc ?facts :ability/type :ability/effort
+                                      :ability/description ?text :ability/cumulative? true)) ?grants])
+                 (and [(= ?id :technique/psychic-refinement)]
+                      [(contains? ?facts :torching/replaces-roll?)]
+                      [(vector (assoc ?facts :ability/type :ability/torching :ability/description ?text)) ?grants])
+
+                 (and [(= ?id :technique/telekinetic-manipulation)]
+                      [(zero? ?level)]
+                      [(vector (assoc ?facts :ability/type :ability/hands :ability/description ?text)) ?grants])
+                 (and [(= ?id :technique/telekinetic-manipulation)]
+                      [(get ?facts :telekinesis/lift-kg) ?kg]
+                      [(clojure.string/split ?text ?manipulation) [?first ?second]]
+                      [(hash-map :ability/type :ability/lift :telekinesis/lift-kg ?kg) ?lift]
+                      [(dissoc ?facts :telekinesis/lift-kg) ?other]
+                      (or-join [?level ?lift ?other ?a ?b]
+                        (and [(= ?level 1)] [(assoc ?other :ability/type :ability/hands) ?a]
+                             [(identity ?lift) ?b])
+                        (and [(contains? #{2 4} ?level)] [(identity ?lift) ?a]
+                             [(assoc ?other :ability/type :ability/breach :technique/action :action/main) ?b])
+                        (and [(= ?level 3)] [(identity ?lift) ?a]
+                             [(assoc ?other :ability/type :ability/objects) ?b]))
+                      [(vector (assoc ?a :ability/description ?first)
+                               (assoc ?b :ability/description ?second)) ?grants])
+
+                 (and [(= ?id :technique/teratic-overload)]
+                      [(select-keys ?facts [:effort/commitment :damage/per-skill-level
+                                            :damage/failed-save-multiplier]) ?ordinary]
+                      [(get ?facts :overload/covert-commitment) ?cost]
+                      [(get ?facts :overload/covert-hp-damage) ?damage]
+                      [(hash-map :effort/commitment ?cost :damage/hp ?damage :overload/covert? true) ?covert]
+                      [(hash-set (assoc ?ordinary :overload/covert? false) ?covert) ?options]
+                      [(dissoc ?facts :effort/commitment :damage/per-skill-level :damage/failed-save-multiplier
+                               :overload/covert-commitment :overload/covert-hp-damage) ?shared]
+                      [(vector (assoc ?shared :ability/type :ability/damage :ability/description ?text
+                                      :ability/option-picks 1 :ability/options ?options)) ?grants])
+
+                 (and [(= ?id :technique/telekinetic-armory)]
+                      [(clojure.string/split ?text ?armory) [?weapons ?armor]]
+                      [(select-keys ?facts [:armory/tech-level :armory/attack-skill :armory/modifiers
+                                            :technique/action :effort/commitment]) ?gear]
+                      [(dissoc ?facts :armory/tech-level :armory/attack-skill :armory/modifiers
+                               :technique/action :effort/commitment) ?protection]
+                      [(keyword "ability" (str ?prefix "weapons")) ?base]
+                      [(vector (assoc ?gear :ability/type :ability/weapons :ability/description ?weapons)
+                               (assoc ?protection :ability/type :ability/armor :ability/description ?armor
+                                      :ability/optional? true :ability/requires-ability ?base)) ?grants])
+
+                 (and [(= ?id :technique/stutterjump)]
+                      [(clojure.string/split ?text ?stutterjump) [?active ?negate]]
+                      [(dissoc ?facts :stutterjump/negation-commitment :stutterjump/negation-action
+                               :stutterjump/negations-per-day :stutterjump/after-damage-roll?) ?armor]
+                      [(keyword "ability" (str ?prefix "armor")) ?base]
+                      [(vector (assoc ?armor :ability/type :ability/armor :ability/description ?active)
+                               (hash-map :ability/type :ability/negate-hit :ability/description ?negate
+                                         :ability/requires-ability ?base :ability/negate-hit? true
+                                         :technique/action (get ?facts :stutterjump/negation-action)
+                                         :effort/commitment (get ?facts :stutterjump/negation-commitment)
+                                         :ability/uses-per-day (get ?facts :stutterjump/negations-per-day)
+                                         :stutterjump/after-damage-roll? (get ?facts :stutterjump/after-damage-roll?))) ?grants])
+
+                 ;; A single activation can grant several benefits or resolve
+                 ;; differently for each target. Only the activation pays.
+                 (and [(= ?id :technique/holistic-optimization-patterning)]
+                      [(clojure.string/split ?text (re-pattern " (?=This boost lasts|along with 20 extra)"))
+                       [?activation ?bonus ?hp]]
+                      [(clojure.string/includes? ?text "temporary hit points first")]
+                      [(dissoc ?facts :optimization/attributes :optimization/rolls :optimization/bonus
+                               :optimization/temporary-hp) ?cost]
+                      [(select-keys ?facts [:optimization/attributes :optimization/rolls :optimization/bonus]) ?rolls]
+                      [(keyword "ability" (str ?prefix "augmentation")) ?base]
+                      [(vector (assoc ?cost :ability/type :ability/augmentation :ability/description ?activation
+                                      :optimization/self-or-touched-ally? true)
+                               (assoc ?rolls :ability/type :ability/roll-bonus :ability/description ?bonus
+                                      :ability/requires-ability ?base)
+                               (hash-map :ability/type :ability/temporary-hp :ability/description ?hp
+                                         :ability/requires-ability ?base :optimization/temporary-hp-spent-first? true
+                                         :optimization/temporary-hp (get ?facts :optimization/temporary-hp))) ?grants])
+
+                 (and [(= ?id :technique/slip-field)]
+                      [(clojure.string/split ?text (re-pattern " (?=All chosen targets|If used against|Targets who save)"))
+                       [?field ?fall ?vehicle ?immunity]]
+                      [(clojure.string/includes? ?vehicle "driving directly forward for a round")]
+                      [(clojure.string/includes? ?immunity "immune to this technique for the scene")]
+                      [(select-keys ?facts [:technique/action :effort/commitment :slip/diameter-meters]) ?cost]
+                      [(select-keys ?facts [:technique/save :slip/failed-save-prone? :slip/meters-per-move]) ?prone]
+                      [(select-keys ?facts [:slip/driver-attribute :slip/driver-skill :slip/driver-difficulty-base
+                                            :slip/driver-difficulty-skill]) ?driver]
+                      [(keyword "ability" (str ?prefix "reduce-friction")) ?base]
+                      [(vector (assoc ?cost :ability/type :ability/reduce-friction :ability/description ?field
+                                      :slip/requires-sight? true)
+                               (assoc ?prone :ability/type :ability/prone :ability/description ?fall
+                                      :ability/requires-ability ?base :ability/condition :save/failure
+                                      :slip/can-stand? false)
+                               (assoc ?driver :ability/type :ability/lose-control :ability/description ?vehicle
+                                      :ability/requires-ability ?base :ability/condition :check/failure
+                                      :slip/ground-vehicle-only? true :slip/forward-rounds 1
+                                      :slip/crashes-into-obstacles? true)
+                               (hash-map :ability/type :ability/immunity :ability/description ?immunity
+                                         :ability/requires-ability ?base :ability/condition :save/success
+                                         :technique/save (get ?facts :technique/save)
+                                         :ability/duration :duration/scene :slip/this-technique-only? true)) ?grants])
+
+                 (and [(= ?id :technique/telekinetic-ram)]
+                      [(clojure.string/split ?text (re-pattern " (?=Once the ram|create a five-meter|or inflict)"))
+                       [?activation ?vehicle ?breach ?damage]]
+                      [(clojure.string/includes? ?vehicle "destroy any immobile civilian vehicle")]
+                      [(clojure.string/includes? ?breach "short of hardened military fortifications")]
+                      [(dissoc ?facts :damage/dice :ram/heavy-weapon? :ram/breach-meters) ?cost]
+                      [(keyword "ability" (str ?prefix "detonation")) ?base]
+                      [(vector (assoc ?cost :ability/type :ability/detonation :ability/description ?activation
+                                      :ram/requires-sight? true :ram/target-count 1)
+                               (hash-map :ability/type :ability/destroy-vehicle :ability/description ?vehicle
+                                         :ability/requires-ability ?base :ability/condition :ram/immobile-civilian-vehicle)
+                               (hash-map :ability/type :ability/breach :ability/description ?breach
+                                         :ability/requires-ability ?base :ability/condition :ram/below-hardened-fortification
+                                         :ram/breach-meters (get ?facts :ram/breach-meters))
+                               (hash-map :ability/type :ability/damage :ability/description ?damage
+                                         :ability/requires-ability ?base :ability/condition :ram/other-target
+                                         :damage/dice (get ?facts :damage/dice)
+                                         :ram/heavy-weapon? (get ?facts :ram/heavy-weapon?))) ?grants])
+
+                 (and [(= ?id :technique/impervious-pavis-of-will)]
+                      [(clojure.string/split ?text (re-pattern " (?=By Committing Effort)")) [?self ?allies]]
+                      [(keyword "ability" (str ?prefix "immunity")) ?base]
+                      [(vector (hash-map :ability/type :ability/immunity :ability/description ?self
+                                         :pavis/discipline-picks (get ?facts :pavis/discipline-picks)
+                                         :pavis/repeatable? (get ?facts :pavis/repeatable?))
+                               (hash-map :ability/type :ability/share-immunity :ability/description ?allies
+                                         :ability/requires-ability ?base :pavis/all-negated-disciplines? true
+                                         :ability/action (get ?facts :pavis/allies-action)
+                                         :ability/duration (get ?facts :pavis/allies-duration)
+                                         :effort/commitment (get ?facts :pavis/allies-commitment)
+                                         :pavis/allies-radius-meters (get ?facts :pavis/allies-radius-meters))) ?grants])
+
+                 (and [(= ?id :technique/pressure-field)]
+                      [(clojure.string/split ?text (re-pattern " (?=By Committing Effort)")) [?self ?allies]]
+                      [(dissoc ?facts :pressure/maximum-allies :pressure/allies-commitment) ?shield]
+                      [(keyword "ability" (str ?prefix "vacuum-protection")) ?base]
+                      [(vector (assoc ?shield :ability/type :ability/vacuum-protection :ability/description ?self)
+                               (hash-map :ability/type :ability/share-protection :ability/description ?allies
+                                         :ability/requires-ability ?base :ability/duration :duration/until-effort-reclaimed
+                                         :effort/commitment (get ?facts :pressure/allies-commitment)
+                                         :pressure/maximum-allies (get ?facts :pressure/maximum-allies))) ?grants])
+
+                 (and [(= ?id :technique/major-organ-restoration)]
+                      [(clojure.string/split ?text (re-pattern " (?=It can even be used)")) [?restore ?trauma]]
+                      [(select-keys ?facts [:technique/augments :restoration/congenital?
+                                            :restoration/regrow-organs-and-limbs?]) ?ordinary]
+                      [(dissoc ?facts :restoration/congenital? :restoration/regrow-organs-and-limbs?) ?severe]
+                      [(vector (assoc ?ordinary :ability/type :ability/restoration :ability/description ?restore)
+                               (assoc ?severe :ability/type :ability/stabilization :ability/description ?trauma
+                                      :ability/condition :restoration/severe-trauma)) ?grants])
+
+                 (and [(= ?id :technique/force-puppetry)]
+                      [(clojure.string/split ?text (re-pattern " (?=If the telekinetic spends)")) [?bind ?control]]
+                      [(dissoc ?facts :puppetry/control-action :puppetry/directly-suicidal? :puppetry/controls-speech?) ?bind-facts]
+                      [(keyword "ability" (str ?prefix "immobilize")) ?base]
+                      [(vector (assoc ?bind-facts :ability/type :ability/immobilize :ability/description ?bind
+                                      :ability/duration :duration/scene :puppetry/ends-on-loss-of-sight? true
+                                      :puppetry/ends-on-perceived-mortal-danger? true)
+                               (hash-map :ability/type :ability/control :ability/description ?control
+                                         :ability/requires-ability ?base :ability/action (get ?facts :puppetry/control-action)
+                                         :puppetry/directly-suicidal? (get ?facts :puppetry/directly-suicidal?)
+                                         :puppetry/controls-speech? (get ?facts :puppetry/controls-speech?))) ?grants])
+
+                 (and [(= ?id :technique/cursed-luck)]
+                      [(clojure.string/split ?text (re-pattern " (?=The target must roll|Any attempts to hit)"))
+                       [?curse ?target ?attackers]]
+                      [(dissoc ?facts :luck/target-keeps-worst? :luck/attackers-may-keep-best? :luck/rolls) ?cost]
+                      [(keyword "ability" (str ?prefix "curse")) ?base]
+                      [(vector (assoc ?cost :ability/type :ability/curse :ability/description ?curse
+                                      :luck/animate-only? true :luck/excludes-vehicles? true)
+                               (hash-map :ability/type :ability/keep-worst :ability/description ?target
+                                         :ability/requires-ability ?base :luck/rolls (get ?facts :luck/rolls)
+                                         :luck/target-keeps-worst? (get ?facts :luck/target-keeps-worst?)
+                                         :luck/affected-rolls #{:roll/hit :roll/damage :roll/skill :roll/save})
+                               (hash-map :ability/type :ability/keep-best :ability/description ?attackers
+                                         :ability/requires-ability ?base :luck/rolls (get ?facts :luck/rolls)
+                                         :luck/attackers-may-keep-best? (get ?facts :luck/attackers-may-keep-best?)
+                                         :luck/affected-rolls #{:roll/hit :roll/damage})) ?grants])
+
+                 (and [(= ?id :technique/unity-of-thought)]
+                      [(clojure.string/split ?text (re-pattern " (?=While under its effect|At the table|Every combat turn)"))
+                       [?link ?initiative ?discussion ?extra]]
+                      [(select-keys ?facts [:technique/augments :contact/maximum-willing-participants :range/scope]) ?group]
+                      [(keyword "ability" (str ?prefix "group-contact")) ?base]
+                      [(vector (assoc ?group :ability/type :ability/group-contact :ability/description ?link
+                                      :contact/ends-on-new-contact? true :contact/additional-effort 0)
+                               (hash-map :ability/type :ability/initiative :ability/description ?initiative
+                                         :ability/requires-ability ?base :contact/shares-location-and-condition? true
+                                         :contact/best-initiative? (get ?facts :contact/best-initiative?))
+                               (hash-map :ability/type :ability/coordination :ability/description ?discussion
+                                         :ability/requires-ability ?base
+                                         :contact/discussion-minutes-per-round (get ?facts :contact/discussion-minutes-per-round))
+                               (hash-map :ability/type :ability/extra-round :ability/description ?extra
+                                         :ability/requires-ability ?base
+                                         :contact/extra-rounds-per-turn (get ?facts :contact/extra-rounds-per-turn)
+                                         :contact/extra-round-for-caster? (get ?facts :contact/extra-round-for-caster?))) ?grants])
+
+                 (and [(= ?id :technique/telepathic-contact)]
+                      [(get [:ability/emotions :ability/language :ability/read-thoughts
+                             :ability/single-question :ability/topic-memory] ?level) ?kind]
+                      [(vector (assoc ?facts :ability/type ?kind :ability/description ?text)) ?grants])
+                 (and [(= ?id :technique/psychic-succor)]
+                      [(get {0 :ability/stabilization} ?level :ability/healing) ?kind]
+                      [(vector (assoc ?facts :ability/type ?kind :ability/description ?text)) ?grants])
+                 (and [(get {:technique/oracle :ability/foresight
+                             :technique/personal-apportation :ability/range
+                             :technique/accelerated-succor :ability/healing
+                             :technique/alternate-outcome :ability/reroll
+                             :technique/anguished-vision :ability/rewind
+                             :technique/burdened-apportation :ability/passengers
+                             :technique/cloak-powers :ability/conceal
+                             :technique/concert-of-minds :ability/shared-effort
+                             :technique/deep-intrusion :ability/arrival
+                             :technique/destiny-s-shield :ability/reroll
+                             :technique/effortless-apportation :ability/effort-waiver
+                             :technique/facile-mind :ability/effort
+                             :technique/far-thought :ability/range
+                             :technique/flawless-mastery :ability/effort-waiver
+                             :technique/forced-outcome :ability/probability
+                             :technique/impact-sump :ability/negate-damage
+                             :technique/intuitive-response :ability/initiative
+                             :technique/invincible-stand :ability/zero-hp
+                             :technique/kinetic-transversal :ability/movement
+                             :technique/mastered-succor :ability/effort-waiver
+                             :technique/memory-editing :ability/alter-memory
+                             :technique/metadimensional-friction :ability/damage
+                             :technique/metamorph :ability/shapechange
+                             :technique/mindtracing :ability/shared-senses
+                             :technique/neural-trap :ability/deny-save
+                             :technique/not-my-time :ability/escape-death
+                             :technique/offensive-apportation :ability/teleport
+                             :technique/organic-purification-protocols :ability/healing
+                             :technique/perceptive-dislocation :ability/remote-senses
+                             :technique/proficient-apportation :ability/teleport
+                             :technique/prophecy :ability/foresight
+                             :technique/psychic-static :ability/negate-power
+                             :technique/psychic-tutelage :ability/training
+                             :technique/quintessential-reconstruction :ability/regeneration
+                             :technique/reactive-telekinesis :ability/reflect-attack
+                             :technique/reflex-response :ability/compulsion
+                             :technique/remote-repair :ability/range
+                             :technique/rift-reduplication :ability/extra-action
+                             :technique/sense-the-need :ability/retroactive-items
+                             :technique/spatial-awareness :ability/senses
+                             :technique/spatial-synchrony-mandala :ability/arrival
+                             :technique/suppress-cognition :ability/conceal
+                             :technique/surge-momentum :ability/save-penalty
+                             :technique/suspended-manifestation :ability/suspend-power
+                             :technique/synthetic-adaptation :ability/eligible-targets
+                             :technique/tangible-force-construct :ability/construct
+                             :technique/telekinetic-expertise :ability/effort-waiver
+                             :technique/telekinetic-flight :ability/flight
+                             :technique/telepathic-assault :ability/damage
+                             :technique/terminal-reflection :ability/surprise
+                             :technique/thermokinesis :ability/temperature
+                             :technique/tissue-integrity-field :ability/area-healing
+                             :technique/transmit-thought :ability/communication} ?id) ?kind]
+                      [(vector (assoc ?facts :ability/type ?kind :ability/description ?text)) ?grants]))
+               [(count ?grants) ?n]
+               [(range ?n) [?i ...]]
+               [(inc ?i) ?order]
+               [(nth ?grants ?i) ?raw]
+               [(?rename ?raw {:technique/action :ability/action :technique/duration :ability/duration}) ?grant]
+               [(get ?grant :ability/type) ?type]
+               [(keyword "ability" (str ?prefix (name ?type))) ?ident]
+               [(assoc ?grant :db/ident ?ident :ability/technique ?id :ability/level ?level
+                       :ability/order ?order :section/page ?page) ?entry]]
+             (concat (:collection/items (core-technique-levels db))
+                     (:collection/items (technique-effects db)))
+             (into {} (map (juxt :db/ident identity)) (:collection/items (techniques db)))
+             #" (?=They gain a|Their saving throw)" #" (?=and can lift|and smash|and can affect|and can smash)"
+             #"\n\n" #" (?=While Stutterjump is active)" set/rename-keys)]
+    (when-not (and (= 93 (count (set (map (juxt :ability/technique :ability/level) items))))
+                   (= (count items) (count (set (map :db/ident items)))))
+      (throw (ex-info "Missing or duplicate psionic abilities" {:count (count items)})))
+    (resource #'psionic-abilities :collection/items items)))
+
+(comment
+  (psionic-abilities db))
+
 (defn torching-table
   "One result for every face, including the two printed ranges."
   {:query/book :stars-without-number :query/chapter :psionics
@@ -996,3 +1319,6 @@
 
 (comment
   (system-strain-rules db))
+
+(comment
+  (d/close conn))

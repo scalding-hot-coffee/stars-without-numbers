@@ -1,18 +1,13 @@
 (ns com.shc.stars-without-numbers.chapters.game-master-resources
-  (:require [clojure.string :as str]
-            [datalevin.core :as d]
+  (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource paragraphs dice-table chapter-rules]]))
+             :refer [resource dice-table chapter-rules]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Game Master Resources
 
@@ -42,7 +37,7 @@
   [db]
   (let [rule
         (d/q '[:find ?rule .
-               :in [?section ...] ?buy ?sale ?discount
+               :in [?section ...] ?parts ?buy ?sale ?discount ?premium ?loading ?finalized
                :where
                [(get ?section :section/page) ?page]
                [(= ?page 235)]
@@ -50,30 +45,61 @@
                [(= ?title "Quick Trade Rules")]
                [(get ?section :section/paragraphs) ?paragraphs]
                [(clojure.string/join " " ?paragraphs) ?text]
-               [(re-find ?buy ?text) [_ ?dice ?bulk ?finished ?expensive]]
+               [(clojure.string/split ?text ?parts)
+                [_ ?purchase ?haggle ?before ?offer ?negotiate ?after]]
+               [(re-find ?buy ?purchase) [_ ?dice ?bulk ?finished ?expensive]]
                [(parse-long ?bulk) ?a]
                [(parse-long ?finished) ?b]
                [(com.shc.stars-without-numbers.chapters.shared/cell-value ?expensive) ?c]
-               [(re-find ?sale ?text) [_ ?sell]]
-               [(re-find ?discount ?text) [_ ?pct]]
+               [(clojure.string/includes? ?purchase "new deal with a week’s wait")]
+               [(re-find ?sale ?offer) [_ ?sell]]
+               [(clojure.string/includes? ?haggle "Cha/Trade skill check opposed by the seller’s Wis/ Trade")]
+               [(clojure.string/includes? ?negotiate "same opposed check as before")]
+               [(hash-map :trade/skill :skill/trade :trade/bargainer :attribute/charisma
+                          :trade/opponent :attribute/wisdom) ?check]
+               [(re-find ?discount ?haggle) [_ ?pct]]
                [(parse-long ?pct) ?rate]
-               [(clojure.string/includes? ?text "10% price increase per Trade skill level")]
-               [(clojure.string/includes? ?text "Cha/Trade skill check opposed by the seller’s Wis/ Trade")]
-               [(clojure.string/includes? ?text "new deal with a week’s wait")]
-               [(clojure.string/includes? ?text "roll 1d6")]
-               [(clojure.string/includes? ?text "1 or less")]
-               [(clojure.string/includes? ?text "-1 penalty if a better price was sought")]
-               [(hash-map :db/ident :swn.rule/quick-trade
-                          :trade/purchase-dice ?dice :trade/sale-dice ?sell
-                          :trade/bulk-multiplier ?a :trade/finished-multiplier ?b :trade/expensive-multiplier ?c
-                          :trade/deal-wait-weeks 1 :trade/skill :skill/trade
-                          :trade/bargainer :attribute/charisma :trade/opponent :attribute/wisdom
-                          :trade/discount-percent-per-level ?rate :trade/premium-percent-per-level ?rate
-                          :trade/risk-die "1d6" :trade/bargaining-risk-modifier -1 :trade/loss-at-or-below 1) ?rule]]
+               [(re-find ?premium ?negotiate) [_ ?increase]]
+               [(parse-long ?increase) ?markup]
+               [(assoc ?check :trade/description ?haggle :trade/discount-percent-per-level ?rate
+                       :trade/on-failure :trade/firm-price) ?purchase-check]
+               [(assoc ?check :trade/description ?negotiate :trade/premium-percent-per-level ?markup
+                       :trade/on-failure :trade/must-accept-offer) ?sale-check]
+
+               ;; A bargaining attempt affects only the roll for that deal, even if the check failed.
+               [(re-find ?loading ?before) [_ ?load-die ?subtract ?load-limit]]
+               [(parse-long ?subtract) ?penalty]
+               [(- 0 ?penalty) ?load-modifier]
+               [(parse-long ?load-limit) ?load-threshold]
+               [(hash-map :trade/trigger :trade/before-loading :trade/description ?before
+                          :trade/risk-die ?load-die :trade/loss-at-or-below ?load-threshold
+                          :trade/bargaining-risk-modifier ?load-modifier
+                          :trade/losses #{:trade/goods}) ?load-risk]
+               [(re-find ?finalized ?after) [_ ?sale-die ?minus ?sale-limit]]
+               [(parse-long ?minus) ?sale-modifier]
+               [(parse-long ?sale-limit) ?sale-threshold]
+               [(hash-map :trade/trigger :trade/after-sale :trade/description ?after
+                          :trade/risk-die ?sale-die :trade/loss-at-or-below ?sale-threshold
+                          :trade/bargaining-risk-modifier ?sale-modifier
+                          :trade/losses #{:trade/money :trade/goods}) ?sale-risk]
+               [(hash-map :trade/type :trade/purchase :trade/description ?purchase
+                          :trade/price-dice ?dice :trade/bargaining ?purchase-check
+                          :trade/risk ?load-risk) ?buying]
+               [(hash-map :trade/type :trade/sale :trade/description ?offer
+                          :trade/price-dice ?sell :trade/bargaining ?sale-check
+                          :trade/risk ?sale-risk) ?selling]
+               [(hash-set ?buying ?selling) ?deals]
+               [(hash-map :db/ident :swn.rule/quick-trade :trade/deals ?deals
+                          :trade/bulk-multiplier ?a :trade/finished-multiplier ?b
+                          :trade/expensive-multiplier ?c :trade/deal-wait-weeks 1) ?rule]]
              (:sections/items (game-master-resources-rules db))
+             #" (?=First, let|PCs can try|Before the goods|When the PCs try|They can bargain|After the sale)"
              #"(\dd\d+) x (\d+) credits per ton.*?2d6 x (\d+) credits per ton.*?2d6 x ([\d,]+) credits per ton"
              #"roll (\dd\d+\+\d+) and multiply"
-             #"price decreases by (\d+)%")]
+             #"price decreases by (\d+)%.*?On a failure, the price remains firm"
+             #"(\d+)% price increase per Trade skill level.*?On a failure, the PCs have to accept"
+             #"Before the goods are loaded, roll (\d+d\d+).*?tried to get a better price, subtract (\d+).*?result is (\d+) or less.*?goods are lost"
+             #"After the sale is finalized, the (\d+d\d+).*?(-\d+) penalty if a better price was sought.*?result of (\d+) or less.*?out both money and goods")]
     (when-not rule (throw (ex-info "Missing Quick Trade Rules" {:page 235})))
     (resource #'quick-trade-rules rule)))
 
@@ -314,3 +340,6 @@
 
 (comment
   (equipment-conversion-rules db))
+
+(comment
+  (d/close conn))

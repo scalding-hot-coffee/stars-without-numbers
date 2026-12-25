@@ -1,19 +1,14 @@
 (ns com.shc.stars-without-numbers.chapters.starships
-  (:require [clojure.string :as str]
-            [datalevin.core :as d]
+  (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource paragraphs prose table dice-table cell-value running-head
+             :refer [resource prose table dice-table cell-value running-head
                      chapter-rules stat-table roll-table]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Starships
 
@@ -85,7 +80,8 @@
   (resource #'hulls
       (stat-table db :reference ["Hull Type" "Cost" "Speed" "Armor" "HP" "Crew" "AC" "Power" "Mass" "Hard." "Class"]
                   #"(?m)^(.+) ([\d.]+[km]) (\S+) (\d+) (\d+) ([\d,/]+) (\d+) (\d+) (\d+) (\d+) (\w+)\h*$"
-                  [:hull/type :hull/cost :hull/speed :hull/armor :hull/hp :hull/crew :hull/ac :hull/power :hull/mass :hull/hardpoints :hull/class])))
+                  [:hull/type :hull/cost :hull/speed :hull/armor :hull/hp :hull/crew :hull/ac :hull/power :hull/mass :hull/hardpoints :hull/class]
+                  :reference [:hull/ref "hull-type"])))
 
 (comment
   (hulls db))
@@ -99,11 +95,13 @@
     (d/q '[:find (distinct ?entry) .
            :in [?row ...] ?crew ?number
            :where
+           [(get ?row :hull/ref) ?id]
+           [(dissoc ?row :hull/ref) ?hull]
            [(get ?row :hull/crew) ?range]
            [(re-matches ?crew ?range) [_ ?low ?high]]
            [(?number ?low) ?minimum]
            [(?number ?high) ?maximum]
-           [(assoc ?row :crew/minimum ?minimum :crew/maximum ?maximum) ?entry]]
+           [(assoc ?hull :db/ident ?id :crew/minimum ?minimum :crew/maximum ?maximum) ?entry]]
          (:table/rows (hulls db)) #"([\d,]+)/([\d,]+)" cell-value)))
 
 (comment
@@ -118,6 +116,7 @@
       (stat-table db :reference ["Ship Fitting" "Cost" "Power" "Mass" "Class" "Effect"]
                   #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
                   [:ship-fitting/name :ship-fitting/cost :ship-fitting/power :ship-fitting/mass :ship-fitting/class :ship-fitting/effect]
+                  :reference [:ship-fitting/ref "ship-fitting"]
                   :note-pattern #"(?ms)^Some (?:costs are marked with an asterisk.*?capital ship\.|power and mass entries are marked.*?not 25,000\.)")))
 
 (comment
@@ -131,7 +130,8 @@
   (resource #'ship-defenses
       (stat-table db :reference ["Ship Defense" "Cost" "Power" "Mass" "Class" "Effect"]
                   #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
-                  [:ship-defense/name :ship-defense/cost :ship-defense/power :ship-defense/mass :ship-defense/class :ship-defense/effect])))
+                  [:ship-defense/name :ship-defense/cost :ship-defense/power :ship-defense/mass :ship-defense/class :ship-defense/effect]
+                  :reference [:ship-defense/ref "ship-defense"])))
 
 (comment
   (ship-defenses db))
@@ -144,7 +144,8 @@
   (resource #'ship-weapons
       (stat-table db :reference ["Ship Weapon" "Cost" "Dmg" "Power" "Mass" "Hard." "Class" "TL" "Qualities"]
                   #"(?m)^(.+?) (\S+) (\S+) (\d+) (\d+) (\d+) (\w+) (\d+) (.+)\h*$"
-                  [:ship-weapon/name :ship-weapon/cost :ship-weapon/damage :ship-weapon/power :ship-weapon/mass :ship-weapon/hardpoints :ship-weapon/class :ship-weapon/tl :ship-weapon/qualities])))
+                  [:ship-weapon/name :ship-weapon/cost :ship-weapon/damage :ship-weapon/power :ship-weapon/mass :ship-weapon/hardpoints :ship-weapon/class :ship-weapon/tl :ship-weapon/qualities]
+                  :reference [:ship-weapon/ref "ship-weapon"])))
 
 (comment
   (ship-weapons db))
@@ -170,8 +171,10 @@
                   [(parse-long ?rounds) ?count]
                   [(hash-map :ammo/rounds-per-mass ?count) ?capacity])
              (and [(not (re-find ?ammo ?tags))] [(identity {}) ?capacity]))
-           [(merge ?row ?capacity) ?weapon]
-           [(assoc ?weapon :ship-weapon/flak? ?flak :ship-weapon/cloud? ?cloud
+           [(get ?row :ship-weapon/ref) ?id]
+           [(dissoc ?row :ship-weapon/ref) ?base]
+           [(merge ?base ?capacity) ?weapon]
+           [(assoc ?weapon :db/ident ?id :ship-weapon/flak? ?flak :ship-weapon/cloud? ?cloud
                    :ship-weapon/clumsy? ?clumsy :ship-weapon/armor-piercing ?penetration) ?entry]]
          (:table/rows (ship-weapons db)) #"AP (\d+)" #"Ammo (\d+)")))
 
@@ -187,6 +190,7 @@
   (resource #'example-starships :collection/items
       (d/q '[:find (distinct ?entry) .
              :in $ ?ship ?columns ?value ?scope ?header ?details ?clean
+                 ?drive ?torpedoes ?separator ?cargo ?counted ?weapon ?bay ?aliases
              :where
              [_ :PDFTextStripper/getText ?text]
              [(re-find ?scope ?text) [_ ?pages]]
@@ -203,13 +207,83 @@
              [(clojure.string/split-lines ?weapons) ?arms]
              [(clojure.string/split-lines ?defenses) ?armor]
              [(clojure.string/split-lines ?fittings) ?gear]
-             [(assoc ?ship-map :ship/weapons ?arms :ship/defenses ?armor
-                               :ship/fittings ?gear :ship/cost ?price :ship/description ?description) ?entry]]
+             [(get ?ship-map :ship/name) ?name]
+             [(com.shc.stars-without-numbers.chapters.shared/label-ident "ship" ?name) ?id]
+             [(com.shc.stars-without-numbers.chapters.shared/label-ident "hull-type" ?name) ?hull]
+             ;; Drive-1 is part of the base hull. Only higher ratings are fitting upgrades.
+             [(re-find ?drive ?fittings) [_ ?rating]]
+             [(parse-long ?rating) ?level]
+             (or-join [?fittings ?torpedoes ?supplies]
+               (and [(re-find ?torpedoes ?fittings) [?label ?digits]]
+                    [(parse-long ?digits) ?rounds]
+                    [(hash-map :ammunition/label ?label :ammunition/rounds ?rounds
+                               :ammunition/weapon :ship-weapon/torpedo-launcher) ?ammo]
+                    [(hash-map :ship/ammunition (hash-set ?ammo)) ?supplies])
+               (and [(not (re-find ?torpedoes ?fittings))]
+                    [(hash-map) ?supplies]))
+             [(vector (vector :ship/weapons "ship-weapon" ?weapons)
+                      (vector :ship/defenses "ship-defense" ?defenses)
+                      (vector :ship/fittings "ship-fitting" ?fittings)) ?lists]
+             [(q [:find (distinct ?installation) .
+                  :in [[?category ?domain ?lines]] ?split ?ammo-pattern ?tonnage ?quantity ?attack ?hangar ?names
+                  :where
+                  [(clojure.string/split ?lines ?split) ?labels]
+                  [(count ?labels) ?n]
+                  [(range ?n) [?i ...]]
+                  [(nth ?labels ?i) ?printed]
+                  [(not (contains? #{"None" "Spike Drive-1"} ?printed))]
+                  [(not (re-matches ?ammo-pattern ?printed))]
+                  [(inc ?i) ?position]
+                  (or-join [?printed ?tonnage ?quantity ?item ?amount]
+                    (and [(re-matches ?tonnage ?printed) [_ ?weight]]
+                         [(com.shc.stars-without-numbers.chapters.shared/cell-value ?weight) ?tons]
+                         [(identity "Cargo space") ?item]
+                         [(hash-map :cargo/tons ?tons) ?amount])
+                    (and [(not (re-matches ?tonnage ?printed))]
+                         [(re-matches ?quantity ?printed) [_ ?number ?item]]
+                         [(parse-long ?number) ?units]
+                         [(hash-map :installation/count ?units) ?amount])
+                    (and [(not (re-matches ?quantity ?printed))]
+                         [(not (re-matches ?tonnage ?printed))]
+                         [(identity ?printed) ?item]
+                         [(hash-map :installation/count 1) ?amount]))
+                  (or-join [?item ?attack ?hangar ?title ?facts]
+                    (and [(re-matches ?attack ?item) [_ ?title ?to-hit ?damage ?tags]]
+                         [(parse-long ?to-hit) ?bonus]
+                         [(hash-map :installation/hit-bonus ?bonus :installation/damage ?damage
+                                    :installation/qualities ?tags) ?facts])
+                    (and [(re-matches ?hangar ?item) [_ ?title ?craft]]
+                         ;; "Fighters" identifies a class, not a specific example ship.
+                         [(get {"Corvettes" {:bay/ship :ship/corvette}
+                                "Shuttle" {:bay/ship :ship/shuttle}} ?craft {}) ?link]
+                         [(assoc ?link :bay/craft ?craft) ?facts])
+                    (and [(not (re-matches ?attack ?item))]
+                         [(not (re-matches ?hangar ?item))]
+                         [(identity ?item) ?title]
+                         [(hash-map) ?facts]))
+                  [(get ?names ?title ?title) ?catalog-label]
+                  [(com.shc.stars-without-numbers.chapters.shared/label-ident ?domain ?catalog-label) ?component]
+                  [(merge ?amount ?facts) ?data]
+                  [(assoc ?data :installation/component ?component :installation/label ?printed
+                                :installation/category ?category :installation/order ?position) ?installation]]
+                 ?lists ?separator ?torpedoes ?cargo ?counted ?weapon ?bay ?aliases) ?loadout]
+             [(merge ?ship-map ?supplies) ?profile]
+             [(assoc ?profile :db/ident ?id :ship/hull ?hull :ship/weapons ?arms :ship/defenses ?armor
+                       :ship/drive-rating ?level :ship/loadout ?loadout :ship/fittings ?gear
+                       :ship/cost ?price :ship/description ?description) ?entry]]
            db #"(?ms)^([^\n]+)\nHP: (\d+) Power: (\d+)/(\d+) free\nAC: (\d+) Mass: (\d+)/(\d+) free\nArmor: (\d+) Crew: ([\d,/]+)\nSpeed: (\d+) Hull Class: (\w+)\nCrew Skill: ([+-]\d+) NPC CP: (\d+)\n(.*?)(?=^[^\n]+\nHP:|^Building a Ship$|\z)"
            [:ship/name :ship/hp :ship/power :ship/free-power :ship/ac :ship/mass :ship/free-mass
             :ship/armor :ship/crew :ship/speed :ship/hull-class :ship/crew-skill :ship/npc-cp]
            cell-value #"(?ms)^104• Example Starships\n(.*?)^108•" running-head
-           #"(?ms)^Weapons:\s*(.*?)\nDefenses:\s*(.*?)\nFittings:\s*(.*?)\nCost:\s*(.*?yearly crew cost[^\n]*)\n(.*)" prose)))
+           #"(?ms)^Weapons:\s*(.*?)\nDefenses:\s*(.*?)\nFittings:\s*(.*?)\nCost:\s*(.*?yearly crew cost[^\n]*)\n(.*)" prose
+           #"Drive-(\d+)" #"(\d+) Torpedoes"
+           ;; Split between entries, leaving the comma in 3,400 and weapon qualities intact.
+           #"\n|, (?![^()]*\))" #"([\d,]+) tons (?:of )?cargo(?: space)?" #"(\d+) (.+)"
+           #"(.+) \(([+-]\d+)/(\d+d\d+), (.+)\)" #"(.+) w/(.+)"
+           {"Plasma Beams" "Plasma Beam" "Multifocal Lasers" "Multifocal Laser"
+            "Light. Charge Mant." "Lightning Charge Mantle" "Vortex Tunnel" "Vortex Tunnel Inductor"
+            "Torpedo" "Torpedo Launcher" "Survey Sensors" "Survey sensor array" "Fuel Bunker" "Fuel bunkers"
+            "Spike Drive-2" "Drive-2 upgrade" "Spike Drive-3" "Drive-3 upgrade" "Drive-3" "Drive-3 upgrade"})))
 
 (comment
   (example-starships db))
@@ -750,8 +824,10 @@
                          [(hash-map :vehicle/tonnage-divisor 2) ?facts])
                     (and [(= ?heading "Workshops")]
                          [(hash-map :workshop/personal-gear-minimum :hull/frigate) ?facts]))))
-           [(merge ?row ?facts) ?fitting]
-           [(assoc ?fitting :ship-fitting/description ?description :ship-fitting/heading ?heading
+           [(get ?row :ship-fitting/ref) ?id]
+           [(dissoc ?row :ship-fitting/ref) ?base]
+           [(merge ?base ?facts) ?fitting]
+           [(assoc ?fitting :db/ident ?id :ship-fitting/description ?description :ship-fitting/heading ?heading
                    :source/page ?page) ?entry]]
          (:table/rows (ship-fittings db)) (:sections/items (starships-rules db))
          #"(?:^|(?<=\.) )([A-Z][\w’ -]{2,32}): (.*?)(?=(?<=\.) [A-Z][\w’ -]{2,32}: |\z)"
@@ -795,8 +871,10 @@
                   [(hash-map :defense/surface-protection? true) ?facts])
              (and [(= ?name "Point Defense Lasers")]
                   [(hash-map :armor/ac-bonus 2 :defense/ammo-attacks-only? true) ?facts]))
-           [(merge ?row ?facts) ?item]
-           [(assoc ?item :ship-defense/description ?description) ?entry]]
+           [(get ?row :ship-defense/ref) ?id]
+           [(dissoc ?row :ship-defense/ref) ?base]
+           [(merge ?base ?facts) ?item]
+           [(assoc ?item :db/ident ?id :ship-defense/description ?description) ?entry]]
          (:table/rows (ship-defenses db)) (:sections/items (starships-rules db))
          #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: | Ship Defense Cost|\z)")))
 
@@ -887,3 +965,6 @@
 
 (comment
   (spike-drill-outcomes db))
+
+(comment
+  (d/close conn))

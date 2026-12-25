@@ -7,14 +7,10 @@
                      label-ident level-query level-pattern section-query]]))
 
 (comment
-  ;; Evaluate these forms once, then reuse db in the examples below.
-  (require '[com.shc.stars-without-numbers.db :as rulebook])
-  (def conn (rulebook/connect))
-  (def db (d/db conn)))
-
-(comment
-  ;; Close the connection when you're done.
-  (d/close conn))
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
 
 ;;; Character Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -690,7 +686,8 @@
                      [(partition 3 ?cells) [[?number ?background ?blurb]]]
                      [(parse-long ?number) ?roll]
                      [(clojure.string/replace-first ?blurb ?separator "") ?description]
-                     [(hash-map :table/roll ?roll
+                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "background" ?background) ?background-id]
+                     [(hash-map :background/ref ?background-id :table/roll ?roll
                                 ?name-key ?background
                                 ?description-key ?description) ?entry]]
                    db "Choosing a Background" "d20" "Background" #"^[.,]\s+"))))
@@ -798,13 +795,13 @@
   (attribute-growth-rules db))
 
 (defn quick-skill-actions [labels]
-  (mapv (partial label-ident "training") labels))
+  (mapv (fn [label] {:action/ref (label-ident "training" label)}) labels))
 
 (comment
   (quick-skill-actions ["Shoot or Trade-0" "Pilot-0"]))
 
 (defn background-details
-  "Backgrounds on printed pages 10–15. Join to background-table by :background/name."
+  "Backgrounds on printed pages 10–15. The d20 and quick tables reference these profiles."
   {:query/book :stars-without-number :query/chapter :character-creation
    :query/pages [10 15] :query/kind :entities
    :resource/kind :collection :resource/entity :background :query/embedded-tables :dice}
@@ -919,7 +916,8 @@
                           :table/columns ?learning-columns :table/die ?learning-die :table/rows ?learning) ?learning-table]
                [(com.shc.stars-without-numbers.chapters.shared/label-ident "training" ?free) ?free-action]
                [(com.shc.stars-without-numbers.chapters.character-creation/quick-skill-actions ?quick) ?quick-actions]
-               [(hash-map :background/name ?name
+               [(com.shc.stars-without-numbers.chapters.shared/label-ident "background" ?name) ?background-id]
+               [(hash-map :db/ident ?background-id :background/name ?name
                           :background/free-action ?free-action
                           :background/quick-actions ?quick-actions
                           :background/description ?description
@@ -935,30 +933,202 @@
 (comment
   (background-details db))
 
+(defn- combat-skill-names [growth]
+  (let [[_ names] (re-find #"“Any Combat” mean that you can pick either ([^.]+?) as you choose"
+                           (:resource/description growth))]
+    (set (str/split names #", (?:or )?"))))
+
+(comment
+  (combat-skill-names (attribute-growth-rules db)))
+
+(def ^:private class-section
+  #"(?ms)^Character Classes •17\h*\n(.*?)^Choosing A Class and Focus$")
+
+(def ^:private class-pattern
+  #"(?ms)^(Expert|Warrior|Psychic|Adventurer)\n(.*?)^((?:Class Abilities|Partial Expert)\n.*?)^Hit Points and Attack Bonus\n(.*?)(?=^(?:Psychic|Adventurer|18• Character Classes)$|\z)")
+
+(def ^:private ability-heading
+  #"(?ms)^(Class Abilities|Partial \w+)\n(.*?)(?=^Partial \w+$|\z)")
+
+(defn class-abilities
+  "One printed grant per entity. Order is one-based within each full or partial class."
+  {:query/book :stars-without-number :query/chapter :character-creation
+   :query/pages [17 18] :query/kind :entities
+   :resource/kind :collection :resource/entity :ability :resource/name "Class Abilities"}
+  [db]
+  (let [items
+        (d/q '[:find (distinct ?entry) .
+               :in $ ?section ?profile ?heading-pattern ?clean ?bullet ?grant
+                   ?focus ?attack ?hp ?effort ?skills ?combat ?choice
+               :where
+               [_ :PDFTextStripper/getText ?source]
+               [(re-find ?section ?source) [_ ?pages]]
+               [(re-seq ?profile ?pages) [[_ ?name ?intro ?block _]]]
+               ;; Adventurer's own grant is in the introduction. Its three
+               ;; subheadings own the partial grants, never the Adventurer.
+               (or-join [?name ?intro ?block ?owner ?parts]
+                 (and [(?clean ?intro) ?description]
+                      [(re-find ?choice ?description) ?sentence]
+                      [(identity ?name) ?owner]
+                      [(vector ?sentence) ?parts])
+                 (and [(re-seq ?heading-pattern ?block) [[_ ?heading ?raw]]]
+                      [(?clean ?raw) ?body]
+                      (or-join [?name ?heading ?body ?owner ?parts]
+                        (and [(= ?heading "Class Abilities")]
+                             [(identity ?name) ?owner]
+                             [(clojure.string/split ?body ?bullet) ?sections]
+                             [(subvec ?sections 1) ?parts])
+                        (and [(not= ?heading "Class Abilities")]
+                             [(identity ?heading) ?owner]
+                             [(clojure.string/split ?body ?grant) ?parts]))))
+               [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?owner) ?class]
+               [(count ?parts) ?n]
+               [(range ?n) [?index ...]]
+               [(inc ?index) ?order]
+               [(nth ?parts ?index) ?text]
+               (or-join [?text ?block ?facts]
+                 (and [(re-matches ?choice ?text)]
+                      [(q [:find (distinct ?ref) .
+                           :in ?body ?pattern
+                           :where
+                           [(re-seq ?pattern ?body) [[_ ?title _]]]
+                           [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?title) ?ref]]
+                          ?block ?heading-pattern) ?options]
+                      [(hash-map :ability/type :ability/partial-classes :ability/picks 2
+                                 :ability/partial-classes ?options) ?facts])
+                 (and [(re-find ?focus ?text) [_ ?kind]]
+                      [(keyword "focus" ?kind) ?category]
+                      [(hash-map :ability/type :ability/focus :ability/extra-focus-levels 1
+                                 :ability/focus-category ?category :ability/background-related? true) ?facts])
+                 (and [(clojure.string/includes? ?text "Once per scene, as an Instant ability")]
+                      [(clojure.string/includes? ?text "after the dice are rolled") ?after]
+                      [(clojure.string/includes? ?text "negate a successful attack roll") ?negate]
+                      [(clojure.string/includes? ?text "turn a missed attack roll") ?hit]
+                      [(clojure.string/includes? ?text "effects without an attack roll") ?requires-roll]
+                      [(clojure.string/includes? ?text "environmental damage") ?environment]
+                      [(clojure.string/includes? ?text "hits on a vehicle") ?vehicle]
+                      [(hash-map :ability/type :ability/combat-luck :ability/uses-per-scene 1
+                                 :ability/action :action/instant :ability/after-roll? ?after
+                                 :ability/negate-hit? ?negate :ability/convert-miss? ?hit
+                                 :ability/requires-attack-roll? ?requires-roll
+                                 :ability/excludes-environmental-damage? ?environment
+                                 :ability/excludes-vehicle-hits? ?vehicle) ?facts])
+                 (and [(re-find ?hp ?text) [_ ?amount]]
+                      [(get {"two" 2 "2" 2} ?amount) ?bonus]
+                      [(hash-map :ability/type :ability/hit-points :ability/hp-per-level ?bonus) ?facts])
+                 (and [(re-find ?attack ?text) [_ ?digits]]
+                      [(parse-long ?digits) ?increment]
+                      [(hash-map :ability/type :ability/attack-bonus :ability/attack-bonus ?increment
+                                 :ability/attack-levels #{1 5}) ?facts])
+                 (and [(clojure.string/includes? ?text "reroll a failed skill check")]
+                      [(clojure.string/includes? ?text "taking the new roll if it’s better") ?better]
+                      [(hash-map :ability/type :ability/skill-reroll :ability/uses-per-scene 1
+                                 :ability/keep-better? ?better) ?facts])
+                 (and [(clojure.string/includes? ?text "skill point ")]
+                      [(q [:find (distinct ?ref) .
+                           :in [?skill ...] ?excluded
+                           :where
+                           [(get ?skill :skill/name) ?skill-name]
+                           [(not (contains? ?excluded ?skill-name))]
+                           [(get ?skill :db/ident) ?ref]]
+                          ?skills ?combat) ?allowed]
+                      [(hash-map :ability/type :ability/skill-point :ability/extra-skill-points-per-level 1
+                                 :ability/eligible-skills ?allowed) ?facts])
+                 (and [(clojure.string/includes? ?text "capable of learning psychic disciplines")]
+                      [(hash-map :ability/type :ability/disciplines :psychic/restricted? false) ?facts])
+                 (and [(clojure.string/includes? ?text "choose any two psychic skills")]
+                      [(hash-map :ability/type :ability/bonus-skills :psychic/skill-picks 2
+                                 :psychic/starting-level 0 :psychic/repeat-level 1
+                                 :psychic/free-technique-level-on-repeat 1) ?facts])
+                 (and [(clojure.string/includes? ?text "Pick one psychic discipline")]
+                      [(hash-map :ability/type :ability/bonus-skills :psychic/skill-picks 1
+                                 :psychic/starting-level 0 :psychic/restricted? true) ?facts])
+                 (and [(re-find ?effort ?text) [_ ?base ?first ?second ?minimum]]
+                      [(parse-long ?base) ?points]
+                      [(parse-long ?minimum) ?floor]
+                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "attribute" ?first) ?a]
+                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "attribute" ?second) ?b]
+                      [(hash-set ?a ?b) ?attributes]
+                      [(clojure.string/includes? ?text "highest psychic skill") ?highest]
+                      [(get {true :psychic/highest false :psychic/initial-discipline} ?highest) ?skill-source]
+                      [(hash-map :ability/type :ability/effort :psychic/effort-base ?points
+                                 :psychic/effort-minimum ?floor :psychic/best-modifier-from ?attributes
+                                 :psychic/effort-skill ?skill-source) ?facts]))
+               [(get ?facts :ability/type) ?type]
+               [(name ?type) ?label]
+               [(name ?class) ?slug]
+               [(str ?slug "-" ?label) ?key]
+               [(keyword "ability" ?key) ?id]
+               [(assoc ?facts :db/ident ?id :ability/class ?class
+                       :ability/order ?order :ability/description ?text) ?entry]]
+             db class-section class-pattern ability-heading prose
+             #"\s*•\s+" #"\s+(?=Gain (?:\+|\d|an extra)|Your maximum Effort equals)"
+             #"free level in a (non-combat|combat)(?:-related)? focus"
+             #"Gain \+(\d+) to your attack bonus at first and fifth levels"
+             #"(two|2) extra maximum hit points"
+             #"maximum Effort (?:equals|is equal to) (\d+) plus .*?your (\w+) or (\w+) modifiers.*?(?:minimum of|lower than) (\d+)"
+             (:collection/items (skills db))
+             (combat-skill-names (introduction db (:attribute-growth-rules introductions)))
+             #"To define your Adventurer’s abilities, pick two of the following three partial classes\.")]
+    (when-not (= 17 (count items) (count (set (map :db/ident items))))
+      (throw (ex-info "Incomplete or duplicate class abilities" {:ids (mapv :db/ident items)})))
+    (resource #'class-abilities :collection/items items)))
+
+(comment
+  (class-abilities db))
+
+(def ^:private class-ability-refs
+  '[:find (distinct ?ref) .
+    :in [?grant ...] ?class
+    :where
+    [(get ?grant :ability/class) ?owner]
+    [(= ?owner ?class)]
+    [(get ?grant :db/ident) ?ref]])
+
+(defn partial-classes
+  "The options on page 18. Only the selected pair contributes to an Adventurer."
+  {:query/book :stars-without-number :query/chapter :character-creation
+   :query/pages [18 18] :query/kind :entities
+   :resource/kind :collection :resource/entity :class :resource/name "Adventurer"}
+  [db]
+  (resource #'partial-classes :collection/items
+      (d/q '[:find (distinct ?entry) .
+             :in $ ?section ?profile ?heading ?clean ?refs ?definitions
+             :where
+             [_ :PDFTextStripper/getText ?source]
+             [(re-find ?section ?source) [_ ?pages]]
+             [(re-seq ?profile ?pages) [[_ ?owner _ ?block _]]]
+             [(= ?owner "Adventurer")]
+             [(re-seq ?heading ?block) [[_ ?name ?raw]]]
+             [(?clean ?raw) ?description]
+             [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?name) ?id]
+             [(q ?refs ?definitions ?id) ?abilities]
+             [(hash-map :db/ident ?id :class/name ?name :class/description ?description
+                        :class/abilities ?abilities) ?entry]]
+           db class-section class-pattern ability-heading prose class-ability-refs
+           (:collection/items (class-abilities db)))))
+
+(comment
+  (partial-classes db))
+
 (defn classes
-  "Class descriptions, abilities (including partial classes) and advancement."
+  "Primary classes and advancement. Apply HP grants to the base die only.
+   The printed expression already includes the full Warrior's bonus."
   {:query/book :stars-without-number :query/chapter :character-creation
    :query/pages [17 18] :query/kind :entities
    :resource/kind :collection :resource/entity :class}
   [db]
   (let [items
         (d/q '[:find (distinct ?entry) .
-               :in $ ?section ?class-pattern ?ability-pattern ?clean ?start ?attack
+               :in $ ?section ?profile ?heading ?clean ?start ?attack ?refs ?definitions ?bullet
                :where
                [_ :PDFTextStripper/getText ?text]
                [(re-find ?section ?text) [_ ?pages]]
-               [(re-seq ?class-pattern ?pages) [[_ ?name ?intro ?abilities ?hp]]]
+               [(re-seq ?profile ?pages) [[_ ?name ?intro ?block ?hp]]]
                [(?clean ?intro) ?description]
                [(?clean ?hp) ?advancement]
-               [(q [:find ?heading ?body
-                    :in ?source ?pattern ?format
-                    :where
-                    [(re-seq ?pattern ?source) [[_ ?heading ?raw]]]
-                    [(?format ?raw) ?body]]
-                   ?abilities ?ability-pattern ?clean) ?pairs]
-               [(into {} ?pairs) ?features]
                [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?name) ?id]
-               [(re-find ?start ?advancement) [_ ?roll ?attribute ?floor]]
+               [(re-find ?start ?advancement) [_ ?printed ?roll ?attribute ?floor]]
                [(com.shc.stars-without-numbers.chapters.shared/label-ident "attribute" ?attribute) ?modifier]
                [(parse-long ?floor) ?minimum]
                [(re-find ?attack ?advancement) [_ ?first-bonus]]
@@ -969,30 +1139,24 @@
                       [(identity 2) ?divisor])
                  (and [(clojure.string/includes? ?advancement "equal to your character level")]
                       [(identity 1) ?divisor]))
-               (or-join [?features ?description ?options]
-                 (and [(contains? ?features "Class Abilities")]
-                      [(hash-map) ?options])
-                 (and [(clojure.string/includes? ?description "pick two of the following three partial classes")]
-                      [(keys ?features) ?titles]
-                      [(q [:find (distinct ?option) .
-                           :in [?title ...]
-                           :where
-                           [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?title) ?ref]
-                           [(hash-map :db/ident ?ref :class/name ?title) ?option]]
-                          ?titles) ?partials]
-                      [(hash-map :class/partial-picks 2 :class/partial-classes ?partials) ?options]))
+               [(q ?refs ?definitions ?id) ?abilities]
+               (or-join [?id ?block ?options]
+                 (and [(re-find ?heading ?block) [_ ?title ?raw]]
+                      [(= ?title "Class Abilities")]
+                      [(?clean ?raw) ?body]
+                      [(clojure.string/split ?body ?bullet 2) [?lead _]]
+                      [(hash-map :class/ability-introduction ?lead) ?options])
+                 (and [(= ?id :class/adventurer)] [(identity {}) ?options]))
                [(assoc ?options :db/ident ?id :class/name ?name :class/description ?description
-                       :class/abilities ?features :class/hit-points-and-attack-bonus ?advancement
-                       :class/starting-hp-roll ?roll :class/hp-modifier ?modifier :class/hp-minimum ?minimum
+                       :class/abilities ?abilities :class/hit-points-and-attack-bonus ?advancement
+                       :class/printed-hp-roll ?printed :class/starting-hp-roll ?roll
+                       :class/hp-modifier ?modifier :class/hp-minimum ?minimum
                        :class/starting-attack-bonus ?initial :class/attack-level-divisor ?divisor
                        :class/attack-rounding :rounding/down) ?entry]]
-             db
-             #"(?ms)^Character Classes •17\h*\n(.*?)^Choosing A Class and Focus$"
-             #"(?ms)^(Expert|Warrior|Psychic|Adventurer)\n(.*?)^((?:Class Abilities|Partial Expert)\n.*?)^Hit Points and Attack Bonus\n(.*?)(?=^(?:Psychic|Adventurer|18• Character Classes)$|\z)"
-             #"(?ms)^(Class Abilities|Partial \w+)\n(.*?)(?=^Partial \w+$|\z)"
-             prose
-             #"roll (\d+d\d+(?:\+\d+)?) and add your (\w+) modifier, to a minimum of (\d+)"
-             #"\+(\d+) at first level")]
+             db class-section class-pattern ability-heading prose
+             #"roll ((\d+d\d+)(?:\+\d+)?) and add your (\w+) modifier, to a minimum of (\d+)"
+             #"\+(\d+) at first level"
+             class-ability-refs (:collection/items (class-abilities db)) #"\s*•\s+")]
     (resource #'classes
               (assoc (introduction db (:classes introductions))
                      :collection/items items))))
@@ -1000,154 +1164,52 @@
 (comment
   (classes db))
 
-(defn foci
-  "Focus descriptions and integer levels. Unique Gift has no level entries."
-  {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [20 23] :query/kind :entities
-   :resource/kind :collection :resource/entity :focus}
-  [db]
-  (let [items
-        (d/q '[:find (distinct ?entry) .
-               :in $ ?section ?heading ?level-start ?levels-query ?levels-pattern ?clean
-               :where
-               [_ :PDFTextStripper/getText ?text]
-               [(re-find ?section ?text) [_ ?list]]
-               [(re-seq ?heading ?list) [[_ ?name ?body]]]
-               [(clojure.string/split ?body ?level-start 2) [?intro]]
-               [(?clean ?intro) ?description]
-               [(q ?levels-query ?body ?levels-pattern ?clean) ?pairs]
-               [(into (sorted-map) ?pairs) ?levels]
-               [(com.shc.stars-without-numbers.chapters.shared/label-ident "focus" ?name) ?id]
-               (or-join [?id ?description ?limits]
-                 (and [(= ?id :focus/psychic-training)]
-                      [(clojure.string/includes? ?description "Psychic or have taken the Partial Psychic")]
-                      [(clojure.string/includes? ?description "discipline you initially chose") ?restricted]
-                      [(hash-map :focus/required-classes #{:class/psychic :class/partial-psychic}
-                                 :focus/partial-psychic-initial-only? ?restricted) ?limits])
-                 (and [(= ?id :focus/wild-psychic-talent)]
-                      [(clojure.string/includes? ?description "Psychics and Partial Psychics cannot take")]
-                      [(hash-map :focus/excluded-classes #{:class/psychic :class/partial-psychic}
-                                 :focus/psychic? false :focus/torching? false) ?limits])
-                 (and [(= ?id :focus/specialist)]
-                      [(clojure.string/includes? ?description "more than once for different skills")]
-                      [(hash-map :focus/repeatable-for-different-skills? true) ?limits])
-                 (and [(= ?id :focus/unique-gift)]
-                      [(clojure.string/includes? ?description "up to the GM")]
-                      [(hash-map :focus/gm-defined? true :focus/may-require-system-strain? true) ?limits])
-                 (and [(not (contains? #{:focus/psychic-training :focus/wild-psychic-talent
-                                         :focus/specialist :focus/unique-gift} ?id))]
-                      [(hash-map) ?limits]))
-               [(assoc ?limits :db/ident ?id :focus/name ?name
-                       :focus/description ?description :focus/levels ?levels) ?entry]]
-             db #"(?ms)^The Focus List\n(.*?)^PCs and Languages$"
-             #"(?ms)^([A-Z]\w*(?: [A-Z]\w+)*)\h*\n(.*?)(?=^(?:[A-Z]\w*(?: [A-Z]\w+)*\h*$|Foci •|22•)|\z)"
-             #"(?m)^Level \d+: " level-query level-pattern prose)]
-    (resource #'foci
-              (assoc (introduction db (:foci introductions))
-                     :collection/items items))))
+(def ^:private bonus-skill-pattern #"^Gain ([^.]+?) as a bonus(?: skill)?\.")
+
+(defn- focus-profiles [db]
+  (d/q '[:find (distinct ?entry) .
+         :in $ ?section ?heading ?level-start ?levels-query ?levels-pattern ?clean
+         :where
+         [_ :PDFTextStripper/getText ?text]
+         [(re-find ?section ?text) [_ ?list]]
+         [(re-seq ?heading ?list) [[_ ?name ?body]]]
+         [(clojure.string/split ?body ?level-start 2) [?intro]]
+         [(?clean ?intro) ?description]
+         [(q ?levels-query ?body ?levels-pattern ?clean) ?pairs]
+         [(into (sorted-map) ?pairs) ?levels]
+         [(com.shc.stars-without-numbers.chapters.shared/label-ident "focus" ?name) ?id]
+         (or-join [?id ?description ?limits]
+           (and [(contains? #{:focus/armsman :focus/gunslinger} ?id)]
+                [(clojure.string/includes? ?description "For thrown weapons")]
+                [(get {:focus/armsman :focus/gunslinger :focus/gunslinger :focus/armsman} ?id) ?other]
+                [(hash-map :thrown/incompatible-focus ?other) ?limits])
+           (and [(= ?id :focus/psychic-training)]
+                [(clojure.string/includes? ?description "Psychic or have taken the Partial Psychic")]
+                [(clojure.string/includes? ?description "discipline you initially chose") ?restricted]
+                [(hash-map :focus/required-classes #{:class/psychic :class/partial-psychic}
+                           :focus/partial-psychic-initial-only? ?restricted) ?limits])
+           (and [(= ?id :focus/wild-psychic-talent)]
+                [(clojure.string/includes? ?description "Psychics and Partial Psychics cannot take")]
+                [(hash-map :focus/excluded-classes #{:class/psychic :class/partial-psychic}
+                           :focus/psychic? false :focus/torching? false) ?limits])
+           (and [(= ?id :focus/specialist)]
+                [(clojure.string/includes? ?description "more than once for different skills")]
+                [(hash-map :focus/repeatable-for-different-skills? true) ?limits])
+           (and [(= ?id :focus/unique-gift)]
+                [(clojure.string/includes? ?description "up to the GM")]
+                [(hash-map :focus/gm-defined? true :focus/may-require-system-strain? true) ?limits])
+           (and [(not (contains? #{:focus/psychic-training :focus/wild-psychic-talent
+                                   :focus/specialist :focus/unique-gift
+                                   :focus/armsman :focus/gunslinger} ?id))]
+                [(hash-map) ?limits]))
+         [(assoc ?limits :db/ident ?id :focus/name ?name
+                 :focus/description ?description :focus/levels ?levels) ?entry]]
+       db #"(?ms)^The Focus List\n(.*?)^PCs and Languages$"
+       #"(?ms)^([A-Z]\w*(?: [A-Z]\w+)*)\h*\n(.*?)(?=^(?:[A-Z]\w*(?: [A-Z]\w+)*\h*$|Foci •|22•)|\z)"
+       #"(?m)^Level \d+: " level-query level-pattern prose))
 
 (comment
-  (foci db))
-
-(defn- combat-skill-names [growth]
-  (let [[_ names] (re-find #"“Any Combat” mean that you can pick either ([^.]+?) as you choose"
-                           (:resource/description growth))]
-    (set (str/split names #", (?:or )?"))))
-
-(defn class-abilities
-  "One record per full or partial class that grants abilities. Adventurers choose two partials."
-  {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [17 18] :query/kind :entities
-   :resource/kind :collection :resource/entity :class-ability :resource/name "Class Abilities"}
-  [db]
-  (let [items
-        (d/q '[:find (distinct ?entry) .
-               :in [?class ...] ?focus ?attack ?hp ?effort ?skills ?combat
-               :where
-               [(get ?class :class/abilities) [[?heading ?text]]]
-               (or-join [?class ?heading ?id]
-                 (and [(= ?heading "Class Abilities")] [(get ?class :db/ident) ?id])
-                 (and [(not= ?heading "Class Abilities")]
-                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?heading) ?id]))
-
-               ;; The free focus is additional to the unrestricted pick on page 19.
-               (or-join [?id ?text ?facts]
-                 (and [(re-find ?focus ?text) [_ ?kind]]
-                      [(keyword "focus" ?kind) ?category]
-                      [(hash-map :ability/extra-focus-levels 1 :ability/focus-category ?category
-                                 :ability/background-related? true) ?grant]
-                      (or-join [?id ?text ?kind ?extra]
-                        (and [(= ?id :class/warrior)]
-                             [(clojure.string/includes? ?text "Once per scene, as an Instant ability")]
-                             [(clojure.string/includes? ?text "two extra maximum hit points")]
-                             [(clojure.string/includes? ?text "after the dice are rolled") ?after]
-                             [(clojure.string/includes? ?text "negate a successful attack roll") ?negate]
-                             [(clojure.string/includes? ?text "turn a missed attack roll") ?hit]
-                             [(clojure.string/includes? ?text "effects without an attack roll") ?requires-roll]
-                             [(clojure.string/includes? ?text "environmental damage") ?environment]
-                             [(clojure.string/includes? ?text "hits on a vehicle") ?vehicle]
-                             [(hash-map :warrior/uses-per-scene 1 :warrior/action :action/instant
-                                        :warrior/after-roll? ?after :warrior/negate-hit? ?negate
-                                        :warrior/convert-miss? ?hit :warrior/requires-attack-roll? ?requires-roll
-                                        :warrior/excludes-environmental-damage? ?environment
-                                        :warrior/excludes-vehicle-hits? ?vehicle :ability/hp-per-level 2) ?extra])
-                        (and [(= ?id :class/partial-warrior)]
-                             [(re-find ?attack ?text) [_ ?amount]]
-                             [(parse-long ?amount) ?points]
-                             [(re-find ?hp ?text) [_ ?digits]]
-                             [(parse-long ?digits) ?bonus]
-                             [(hash-map :ability/hp-per-level ?bonus
-                                        :ability/attack-bonus ?points :ability/attack-levels #{1 5}) ?extra])
-                        (and [(= ?kind "non-combat")]
-                             [(q [:find (distinct ?ref) .
-                                  :in [?skill ...] ?excluded
-                                  :where
-                                  [(get ?skill :skill/name) ?name]
-                                  [(not (contains? ?excluded ?name))]
-                                  [(get ?skill :db/ident) ?ref]]
-                                 ?skills ?combat) ?allowed]
-                             [(hash-map :ability/extra-skill-points-per-level 1
-                                        :ability/eligible-skills ?allowed) ?expert]
-                             (or-join [?id ?text ?expert ?extra]
-                               (and [(= ?id :class/expert)]
-                                    [(clojure.string/includes? ?text "reroll a failed skill check")]
-                                    [(clojure.string/includes? ?text "taking the new roll if it’s better") ?better]
-                                    [(assoc ?expert :expert/failed-check-rerolls-per-scene 1
-                                                    :expert/keep-better? ?better) ?extra])
-                               (and [(= ?id :class/partial-expert)] [(identity ?expert) ?extra]))))
-                      [(merge ?grant ?extra) ?facts])
-                 (and [(re-find ?effort ?text) [_ ?base ?first ?second ?minimum]]
-                      [(parse-long ?base) ?points]
-                      [(parse-long ?minimum) ?floor]
-                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "attribute" ?first) ?a]
-                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "attribute" ?second) ?b]
-                      [(hash-set ?a ?b) ?attributes]
-                      [(hash-map :psychic/effort-base ?points :psychic/effort-minimum ?floor
-                                 :psychic/best-modifier-from ?attributes :psychic/starting-level 0) ?effort-rule]
-                      (or-join [?id ?text ?effort-rule ?facts]
-                        (and [(= ?id :class/psychic)]
-                             [(clojure.string/includes? ?text "choose any two psychic skills")]
-                             [(assoc ?effort-rule :psychic/restricted? false :psychic/skill-picks 2
-                                     :psychic/effort-skill :psychic/highest
-                                     :psychic/repeat-level 1 :psychic/free-technique-level-on-repeat 1) ?facts])
-                        (and [(= ?id :class/partial-psychic)]
-                             [(clojure.string/includes? ?text "Pick one psychic discipline")]
-                             [(assoc ?effort-rule :psychic/restricted? true :psychic/skill-picks 1
-                                     :psychic/effort-skill :psychic/initial-discipline) ?facts]))))
-               [(assoc ?facts :ability/class ?id) ?entry]]
-             (:collection/items (classes db))
-             #"free level in a (non-combat|combat)(?:-related)? focus"
-             #"Gain \+(\d+) to your attack bonus at first and fifth levels"
-             #"Gain (\d+) extra maximum hit points each level"
-             #"maximum Effort (?:equals|is equal to) (\d+) plus .*?your (\w+) or (\w+) modifiers.*?(?:minimum of|lower than) (\d+)"
-             (:collection/items (skills db))
-             (combat-skill-names (introduction db (:attribute-growth-rules introductions))))]
-    (when-not (= 6 (count items))
-      (throw (ex-info "Incomplete full or partial class abilities" {:classes (mapv :ability/class items)})))
-    (resource #'class-abilities :collection/items items)))
-
-(comment
-  (class-abilities db))
+  (focus-profiles db))
 
 ;; Build the shared page 8 index once per query, before expanding the outcomes.
 (def ^:private skill-catalog-query
@@ -1179,45 +1241,6 @@
                "any psychic skill" ?disciplines
                "a non-combat, non-psychic skill" ?noncombat) ?groups]])
 
-(defn focus-skill-bonuses
-  "One record per printed bonus, with the candidate skills before character-specific restrictions."
-  {:query/book :stars-without-number :query/chapter :character-creation
-   :query/pages [20 23] :query/kind :entities
-   :resource/kind :collection :resource/entity :focus-bonus :resource/name "The Focus List"}
-  [db]
-  (let [bonuses
-        (d/q '[:find (distinct ?bonus) .
-               :in $ ?foci ?pattern ?catalog ?list ?before ?after ?label? ?combat ?separator
-               :where
-               [(q ?catalog $ ?list ?before ?after ?label? ?combat) [?ids ?groups]]
-               [(seq ?foci) [?focus ...]]
-               [(get ?focus :db/ident) ?id]
-               [(get ?focus :focus/levels) [[?level ?text]]]
-               [(re-find ?pattern ?text) [?sentence ?choice]]
-               [(clojure.string/split ?choice ?separator) ?named]
-               [(get ?groups ?choice ?named) ?names]
-               [(q [:find (distinct ?ref) .
-                    :in [?option ...] ?index
-                    :where [(get ?index ?option :skill/unknown) ?ref]]
-                   ?names ?ids) ?skills]
-               [(hash-map :focus-bonus/focus ?id :focus-bonus/level ?level
-                          :focus-bonus/text ?sentence :focus-bonus/skills ?skills) ?bonus]]
-             db (:collection/items (foci db))
-             #"^Gain ([^.]+?) as a bonus(?: skill)?\."
-             skill-catalog-query skill-list-query < > #(str/ends-with? % ":")
-             (combat-skill-names (introduction db (:attribute-growth-rules introductions))) #" or ")]
-    (doseq [{:focus-bonus/keys [skills text]} bonuses]
-      (when (or (empty? skills) (contains? skills :skill/unknown))
-        (throw (ex-info "Unrecognized focus bonus" {:text text}))))
-    (resource #'focus-skill-bonuses
-              {:collection/items bonuses
-               :focus-bonus/picks 1
-               :focus-bonus/creation-rule :swn.rule/skill-training
-               :focus-bonus/advancement-rule :swn.rule/focus-advancement})))
-
-(comment
-  (focus-skill-bonuses db))
-
 (defn focus-selection-rules
   "General starting allowance. Extra picks belong to the class abilities."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -1243,111 +1266,191 @@
   (focus-selection-rules db))
 
 (defn focus-benefits
-  "Level-specific facts, joined to the printed text by focus and level.
-   Skill choices are in focus-skill-bonuses. Unique Gift is GM-defined."
+  "One ability per independent grant on pages 20–23, ordered within its level.
+   Bonus skills are alternatives before character-specific restrictions."
   {:query/book :stars-without-number :query/chapter :character-creation
    :query/pages [20 23] :query/kind :entities
-   :resource/kind :collection :resource/entity :focus-benefit :resource/name "The Focus List"}
+   :resource/kind :collection :resource/entity :ability :resource/name "The Focus List"}
   [db]
   (let [items
         (d/q '[:find (distinct ?entry) .
-               :in [?focus ...] ?die ?integer ?signed ?ac ?tech ?punch ?drive ?level-pattern
+               :in $ [?focus ...] ?catalog ?list ?before ?after ?label? ?combat ?grant-pattern ?choices-split
+                   ?die ?integer ?signed ?ac ?tech ?punch ?drive ?level-pattern
                :where
+               [(q ?catalog $ ?list ?before ?after ?label? ?combat) [?ids ?groups]]
                [(get ?focus :db/ident) ?id]
                [(get ?focus :focus/description) ?intro]
                [(get ?focus :focus/levels) ?levels]
-               [(get ?levels 1) ?one]
+               [(get ?levels 1) ?raw]
                [(get ?levels 2) ?two]
+               ;; The bonus sentence is optional. A choice of skills grants one pick.
+               [(q [:find [?bonus ...]
+                    :in ?text ?sentence-pattern ?choice-separator ?groups ?ids
+                    :where
+                    [(re-find ?sentence-pattern ?text) [?sentence ?choice]]
+                    [(clojure.string/split ?choice ?choice-separator) ?named]
+                    [(get ?groups ?choice ?named) ?names]
+                    [(q [:find (distinct ?ref) .
+                         :in [?option ...] ?index
+                         :where [(get ?index ?option :skill/unknown) ?ref]]
+                        ?names ?ids) ?skills]
+                    [(hash-map :ability/type :ability/bonus-skill :ability/description ?sentence
+                               :ability/eligible-skills ?skills :ability/skill-picks 1
+                               :ability/creation-rule :swn.rule/skill-training
+                               :ability/advancement-rule :swn.rule/focus-advancement) ?bonus]]
+                   ?raw ?grant-pattern ?choices-split ?groups ?ids) ?bonus-grants]
+               [(clojure.string/replace-first ?raw ?grant-pattern "") ?rest]
+               [(clojure.string/trim ?rest) ?one]
                (or-join [?id ?intro ?one ?two ?first ?second]
                  (and [(= ?id :focus/alert)]
                       [(clojure.string/includes? ?one "cannot be surprised") ?immune]
                       [(clojure.string/includes? ?one "roll twice and take the best result")]
                       [(clojure.string/includes? ?two "always act first") ?first-in-round]
-                      [(hash-map :initiative/surprise-immunity? ?immune :initiative/execution-immunity? true
-                                 :initiative/rolls 2 :initiative/keep-best? true) ?first]
-                      [(hash-map :initiative/first? ?first-in-round
-                                 :initiative/exception-focus :focus/alert) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=When you roll initiative)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/immunity :ability/description ?one0
+                                         :initiative/surprise-immunity? ?immune
+                                         :initiative/execution-immunity? true)
+                               (hash-map :ability/type :ability/initiative-roll :ability/description ?one1
+                                         :initiative/rolls 2 :initiative/keep-best? true)) ?first]
+                      [(vector (hash-map :ability/type :ability/act-first :ability/description ?two
+                                         :initiative/first? ?first-in-round
+                                         :initiative/exception-focus :focus/alert)) ?second])
 
                  (and [(= ?id :focus/armsman)]
                       [(re-find ?tech ?two) [_ ?tl]]
                       [(parse-long ?tl) ?rating]
                       [(re-find ?die ?two) ?damage]
-                      [(hash-map :weapon/types #{:weapon/melee :weapon/thrown}
-                                 :weapon/draw-action :action/instant :weapon/sheathe-action :action/instant
-                                 :damage/skill :skill/stab :shock/bonus-skill :skill/stab
-                                 :shock/requires-existing-shock? true
-                                 :thrown/incompatible-focus :focus/gunslinger) ?first]
-                      [(hash-map :armor/effective-tech-level ?rating
-                                 :armor/weapon-types #{:weapon/primitive-melee :weapon/primitive-thrown}
-                                 :miss/damage ?damage :miss/add-shock? true :miss/melee-only? true
-                                 :miss/excluded-skill :skill/punch) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=You may add)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/draw :ability/description ?one0
+                                         :weapon/types #{:weapon/melee :weapon/thrown}
+                                         :ability/action :action/instant
+                                         :weapon/sheathe? true)
+                               (hash-map :ability/type :ability/damage :ability/description ?one1
+                                         :damage/skill :skill/stab
+                                         :damage/weapon-types #{:weapon/melee :weapon/thrown}
+                                         :shock/bonus-skill :skill/stab :shock/requires-existing-shock? true)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=Even on a miss)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/overcome-armor :ability/description ?two0
+                                         :armor/effective-tech-level ?rating
+                                         :armor/weapon-types #{:weapon/primitive-melee :weapon/primitive-thrown})
+                               (hash-map :ability/type :ability/miss-damage :ability/description ?two1
+                                         :miss/damage ?damage :miss/add-shock? true :miss/melee-only? true
+                                         :miss/excluded-skill :skill/punch)) ?second])
 
                  (and [(= ?id :focus/assassin)]
                       [(clojure.string/includes? ?one "point-blank ranged attacks") ?point-blank]
                       [(clojure.string/includes? ?two "split this Move action") ?split]
-                      [(hash-map :concealment/maximum-size "knife or pistol"
-                                 :concealment/draw-action :action/on-turn
-                                 :concealment/defeated-by "strip search"
-                                 :surprise/automatic-hit-at-point-blank? ?point-blank
-                                 :surprise/requires-concealed-weapon? true) ?first]
-                      [(hash-map :execution/move-same-round? true :execution/split-move? ?split
-                                 :execution/bypass-bodyguards? true :execution/bypass-physical-barriers? false) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=You can draw|and your point-blank)"))
+                       [?one0 ?one1 ?one2]]
+                      [(vector (hash-map :ability/type :ability/conceal :ability/description ?one0
+                                         :concealment/maximum-size "knife or pistol"
+                                         :concealment/defeated-by "strip search")
+                               (hash-map :ability/type :ability/draw :ability/description ?one1
+                                         :ability/action :action/on-turn)
+                               (hash-map :ability/type :ability/surprise-hit :ability/description ?one2
+                                         :surprise/automatic-hit-at-point-blank? ?point-blank
+                                         :surprise/requires-concealed-weapon? true)) ?first]
+                      [(vector (hash-map :ability/type :ability/execution-move :ability/description ?two
+                                         :execution/move-same-round? true :execution/split-move? ?split
+                                         :execution/bypass-bodyguards? true
+                                         :execution/bypass-physical-barriers? false)) ?second])
 
                  (and [(= ?id :focus/authority)]
                       [(clojure.string/includes? ?one "Once per day")]
                       [(re-find ?signed ?two) ?digits]
                       [(parse-long ?digits) ?bonus]
-                      [(hash-map :request/uses-per-day 1 :request/attribute :attribute/charisma
-                                 :request/skill :skill/lead :request/difficulty :npc/morale
-                                 :request/permits-hostile-target? false :request/permits-harm? false
-                                 :request/permits-extremely-uncharacteristic? false) ?first]
-                      [(hash-map :follower/npc-only? true :follower/voluntary? true
-                                 :follower/direct-leadership? true :follower/morale-skill :skill/lead
-                                 :follower/hit-bonus-skill :skill/lead :follower/check-bonus ?bonus) ?second])
+                      [(vector (hash-map :ability/type :ability/request :ability/description ?one
+                                         :request/uses-per-day 1 :request/attribute :attribute/charisma
+                                         :request/skill :skill/lead :request/difficulty :npc/morale
+                                         :request/permits-hostile-target? false :request/permits-harm? false
+                                         :request/permits-extremely-uncharacteristic? false)) ?first]
+                      [(vector (hash-map :ability/type :ability/leadership :ability/description ?two
+                                         :follower/npc-only? true :follower/voluntary? true
+                                         :follower/direct-leadership? true
+                                         :follower/morale-skill :skill/lead
+                                         :follower/hit-bonus-skill :skill/lead :follower/check-bonus ?bonus)) ?second])
 
                  (and [(= ?id :focus/close-combatant)]
                       [(re-find ?ac ?two) [_ ?digits]]
                       [(parse-long ?digits) ?rating]
-                      [(hash-map :melee/pistol-penalty? false :melee/shock-immunity? true) ?first]
-                      [(hash-map :shock/effective-ac ?rating :shock/melee-only? true
-                                 :withdrawal/action :action/on-turn :withdrawal/free? true) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=You ignore Shock)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/pistol-in-melee :ability/description ?one0
+                                         :melee/pistol-penalty? false)
+                               (hash-map :ability/type :ability/shock-immunity :ability/description ?one1
+                                         :melee/shock-immunity? true)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=The Fighting Withdrawal)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/shock :ability/description ?two0
+                                         :shock/effective-ac ?rating :shock/melee-only? true)
+                               (hash-map :ability/type :ability/withdrawal :ability/description ?two1
+                                         :ability/action :action/on-turn :withdrawal/free? true)) ?second])
 
                  (and [(= ?id :focus/connected)]
                       [(clojure.string/includes? ?one "at least a week")]
                       [(clojure.string/includes? ?two "Once per game session")]
-                      [(hash-map :contacts/minimum-weeks 1 :contacts/entirely-hostile? false
-                                 :contacts/favors-per-day 1 :contacts/gm-decides-scope? true) ?first]
-                      [(hash-map :contacts/meetings-per-session 1 :contacts/requires-plausibility? true
-                                 :contacts/player-chooses-time-and-place? true :contacts/gm-chooses-person? true) ?second])
+                      [(vector (hash-map :ability/type :ability/contacts :ability/description ?one
+                                         :contacts/minimum-weeks 1 :contacts/entirely-hostile? false
+                                         :contacts/favors-per-day 1 :contacts/gm-decides-scope? true)) ?first]
+                      [(vector (hash-map :ability/type :ability/meeting :ability/description ?two
+                                         :contacts/meetings-per-session 1
+                                         :contacts/requires-plausibility? true
+                                         :contacts/player-chooses-time-and-place? true
+                                         :contacts/gm-chooses-person? true)) ?second])
 
                  (and [(= ?id :focus/die-hard)]
                       [(re-find ?integer ?one) ?digits]
                       [(parse-long ?digits) ?points]
                       [(clojure.string/includes? ?one "retroactively") ?retroactive]
                       [(clojure.string/includes? ?two "first time each day")]
-                      [(hash-map :ability/hp-per-level ?points :hp/retroactive? ?retroactive
-                                 :hp/automatic-stabilization? true :hp/excludes-heavy-weapons? true) ?first]
-                      [(hash-map :hp/survivals-per-day 1 :hp/injury-threshold 0 :hp/remaining 1
-                                 :hp/excludes-heavy-weapons? true :hp/excludes-similar-trauma? true) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=You automatically stabilize)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/hit-points :ability/description ?one0
+                                         :ability/hp-per-level ?points :hp/retroactive? ?retroactive)
+                               (hash-map :ability/type :ability/stabilization :ability/description ?one1
+                                         :hp/automatic-stabilization? true :hp/excludes-heavy-weapons? true)) ?first]
+                      [(vector (hash-map :ability/type :ability/survival :ability/description ?two
+                                         :hp/survivals-per-day 1 :hp/injury-threshold 0 :hp/remaining 1
+                                         :hp/excludes-heavy-weapons? true :hp/excludes-similar-trauma? true)) ?second])
 
                  (and [(= ?id :focus/diplomat)]
                       [(re-find ?integer ?one) ?digits]
                       [(parse-long ?digits) ?reroll]
                       [(clojure.string/includes? ?two "at least thirty seconds")]
-                      [(hash-map :language/common-sector-languages? true :language/working-weeks 1
-                                 :language/fluency-months 1 :check/reroll-face ?reroll
-                                 :check/scopes #{:check/negotiation :check/diplomacy}) ?first]
-                      [(hash-map :reaction/uses-per-session 1 :reaction/minimum-seconds 30
-                                 :reaction/steps-toward-friendly 1 :reaction/intelligent-npc? true) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=Reroll 1s)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/languages :ability/description ?one0
+                                         :language/common-sector-languages? true :language/working-weeks 1
+                                         :language/fluency-months 1)
+                               (hash-map :ability/type :ability/reroll :ability/description ?one1
+                                         :check/reroll-face ?reroll
+                                         :check/scopes #{:check/negotiation :check/diplomacy})) ?first]
+                      [(vector (hash-map :ability/type :ability/reaction :ability/description ?two
+                                         :reaction/uses-per-session 1 :reaction/minimum-seconds 30
+                                         :reaction/steps-toward-friendly 1 :reaction/intelligent-npc? true)) ?second])
 
                  (and [(= ?id :focus/gunslinger)]
                       [(re-find ?die ?two) ?damage]
                       [(clojure.string/includes? ?two "Once per round")]
-                      [(hash-map :weapon/types #{:weapon/ranged :weapon/thrown}
-                                 :weapon/draw-action :action/on-turn :weapon/holster-action :action/on-turn
-                                 :damage/skill :skill/shoot :thrown/incompatible-focus :focus/armsman) ?first]
-                      [(hash-map :reload/uses-per-round 1 :reload/maximum-rounds 1
-                                 :reload/action :action/on-turn :miss/skill :skill/shoot :miss/damage ?damage) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=You may add)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/draw :ability/description ?one0
+                                         :weapon/types #{:weapon/ranged :weapon/thrown}
+                                         :ability/action :action/on-turn
+                                         :weapon/holster? true)
+                               (hash-map :ability/type :ability/damage :ability/description ?one1
+                                         :damage/skill :skill/shoot
+                                         :damage/weapon-types #{:weapon/ranged :weapon/thrown})) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=Even on a miss)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/reload :ability/description ?two0
+                                         :ability/uses-per-round 1 :reload/maximum-rounds 1
+                                         :ability/action :action/on-turn)
+                               (hash-map :ability/type :ability/miss-damage :ability/description ?two1
+                                         :miss/skill :skill/shoot :miss/damage ?damage)) ?second])
 
                  (and [(= ?id :focus/hacker)]
                       [(re-find ?die ?one) ?pool]
@@ -1355,42 +1458,74 @@
                       [(re-seq ?integer ?two) ?values]
                       [(last ?values) ?digits]
                       [(parse-long ?digits) ?minutes]
-                      [(hash-map :check/scopes #{:check/hacking} :check/dice ?pool :check/drop-lowest 1) ?first]
-                      [(hash-map :hack/duration-die ?duration :hack/duration-skill :skill/program
-                                 :hack/minutes-per-unit ?minutes :hack/always-familiar? true
-                                 :hack/requires-protocols? false) ?second])
+                      [(vector (hash-map :ability/type :ability/check :ability/description ?one
+                                         :check/scopes #{:check/hacking} :check/dice ?pool
+                                         :check/drop-lowest 1)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=You have an instinctive)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/duration :ability/description ?two0
+                                         :hack/duration-die ?duration :hack/duration-skill :skill/program
+                                         :hack/minutes-per-unit ?minutes)
+                               (hash-map :ability/type :ability/protocols :ability/description ?two1
+                                         :hack/always-familiar? true :hack/requires-protocols? false)) ?second])
 
                  (and [(= ?id :focus/healer)]
                       [(re-find ?die ?one) ?pool]
                       [(re-find ?die ?two) ?healing]
                       [(clojure.string/includes? ?two "twice as many hit points")]
-                      [(hash-map :check/skill :skill/heal :check/dice ?pool :check/drop-lowest 1
-                                 :stabilize/adjacent-only? true :stabilize/targets-per-round 1
-                                 :stabilize/action :action/on-turn) ?first]
-                      [(hash-map :healing/technology-multiplier 2 :first-aid/die ?healing
-                                 :first-aid/skill :skill/heal :first-aid/minutes 10
-                                 :first-aid/group? true :first-aid/uses-per-target-per-day 1) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=When rolling Heal)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/stabilize :ability/description ?one0
+                                         :stabilize/adjacent-only? true :stabilize/targets-per-round 1
+                                         :ability/action :action/on-turn)
+                               (hash-map :ability/type :ability/check :ability/description ?one1
+                                         :check/skill :skill/heal :check/dice ?pool :check/drop-lowest 1)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=Using only basic)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/healing :ability/description ?two0
+                                         :healing/technology-multiplier 2)
+                               (hash-map :ability/type :ability/first-aid :ability/description ?two1
+                                         :first-aid/die ?healing :first-aid/skill :skill/heal
+                                         :first-aid/minutes 10 :first-aid/group? true
+                                         :first-aid/uses-per-target-per-day 1)) ?second])
 
                  (and [(= ?id :focus/henchkeeper)]
                       [(re-find ?integer ?one) ?digits]
                       [(parse-long ?digits) ?hours]
                       [(clojure.string/includes? ?one "every three character levels")]
-                      [(hash-map :henchmen/recruitment-hours ?hours :henchmen/requires-availability? true
-                                 :henchmen/levels-per-henchman 3 :henchmen/rounding :rounding/up
-                                 :henchmen/profile "Peaceful Humans" :henchmen/self-defense-only? true) ?first]
-                      [(hash-map :henchmen/profile "Martial Humans" :henchmen/fight-unless-overwhelmed? true
-                                 :henchmen/skilled-recruits-require-favor? true) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=These henchmen|You can have one|You can release)"))
+                       [?one0 ?one1 ?one2 ?one3]]
+                      [(vector (hash-map :ability/type :ability/recruitment :ability/description ?one0
+                                         :henchmen/recruitment-hours ?hours
+                                         :henchmen/requires-availability? true)
+                               (hash-map :ability/type :ability/henchmen :ability/description ?one1
+                                         :henchmen/profile "Peaceful Humans"
+                                         :henchmen/self-defense-only? true)
+                               (hash-map :ability/type :ability/capacity :ability/description ?one2
+                                         :henchmen/levels-per-henchman 3 :henchmen/rounding :rounding/up)
+                               (hash-map :ability/type :ability/release :ability/description ?one3
+                                         :henchmen/release-without-hard-feelings? true
+                                         :henchmen/may-rehire? true)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=You can make faithful)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/henchmen :ability/description ?two0
+                                         :henchmen/profile "Martial Humans"
+                                         :henchmen/fight-unless-overwhelmed? true)
+                               (hash-map :ability/type :ability/recruitment :ability/description ?two1
+                                         :henchmen/skilled-recruits-require-favor? true)) ?second])
 
                  (and [(= ?id :focus/ironhide)]
                       [(re-find ?integer ?one) ?digits]
                       [(parse-long ?digits) ?base]
                       [(clojure.string/includes? ?one "half your character level, rounded up")]
                       [(clojure.string/includes? ?intro "don’t stack with armor")]
-                      [(hash-map :armor/base-ac ?base :armor/level-divisor 2 :armor/rounding :rounding/up
-                                 :armor/stacks-with-armor? false :armor/dexterity-applies? true
-                                 :armor/shield-applies? true) ?first]
-                      [(hash-map :armor/immunities #{:weapon/unarmed :weapon/primitive}
-                                 :armor/immunity-equivalent "powered armor") ?second])
+                      [(vector (hash-map :ability/type :ability/armor :ability/description ?one
+                                         :armor/base-ac ?base :armor/level-divisor 2
+                                         :armor/rounding :rounding/up :armor/stacks-with-armor? false
+                                         :armor/dexterity-applies? true :armor/shield-applies? true)) ?first]
+                      [(vector (hash-map :ability/type :ability/immunity :ability/description ?two
+                                         :armor/immunities #{:weapon/unarmed :weapon/primitive}
+                                         :armor/immunity-equivalent "powered armor")) ?second])
 
                  (and [(= ?id :focus/psychic-training)]
                       [(re-seq ?level-pattern ?one) [?skill ?technique]]
@@ -1399,46 +1534,65 @@
                       [(parse-long ?required) ?skill-level]
                       [(parse-long ?free) ?technique-level]
                       [(clojure.string/includes? ?two "retroactively") ?retroactive]
-                      [(hash-map :psychic/effort-bonus 1 :psychic/free-technique-at-skill-level ?skill-level
-                                 :psychic/free-technique-level ?technique-level :psychic/same-discipline? true) ?first]
-                      [(hash-map :psychic/points-per-level 1 :psychic/retroactive? ?retroactive
-                                 :psychic/points-bankable? true :psychic/same-discipline? true
-                                 :psychic/point-uses #{:psychic/skill :psychic/technique}) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=Your maximum Effort)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/technique :ability/description ?one0
+                                         :psychic/free-technique-at-skill-level ?skill-level
+                                         :psychic/free-technique-level ?technique-level
+                                         :psychic/same-discipline? true)
+                               (hash-map :ability/type :ability/effort :ability/description ?one1
+                                         :psychic/effort-bonus 1)) ?first]
+                      [(vector (hash-map :ability/type :ability/advancement :ability/description ?two
+                                         :psychic/points-per-level 1 :psychic/retroactive? ?retroactive
+                                         :psychic/points-bankable? true :psychic/same-discipline? true
+                                         :psychic/point-uses #{:psychic/skill :psychic/technique})) ?second])
 
                  (and [(= ?id :focus/savage-fray)]
                       [(clojure.string/includes? ?one "end of your turn")]
                       [(clojure.string/includes? ?two "first melee hit in a round")]
-                      [(hash-map :shock/end-of-turn? true :shock/adjacent-enemies? true
-                                 :shock/only-unattacked? true :shock/respects-ac? true) ?first]
-                      [(hash-map :melee/other-attackers-miss-after-first-hit? true
-                                 :melee/first-attacker-can-continue? true
-                                 :melee/resets-each-round? true) ?second])
+                      [(vector (hash-map :ability/type :ability/shock :ability/description ?one
+                                         :shock/end-of-turn? true :shock/adjacent-enemies? true
+                                         :shock/only-unattacked? true :shock/respects-ac? true)) ?first]
+                      [(vector (hash-map :ability/type :ability/defense :ability/description ?two
+                                         :melee/other-attackers-miss-after-first-hit? true
+                                         :melee/first-attacker-can-continue? true
+                                         :melee/resets-each-round? true)) ?second])
 
                  (and [(= ?id :focus/shocking-assault)]
                       [(re-find ?ac ?one) [_ ?digits]]
                       [(parse-long ?digits) ?rating]
                       [(re-find ?signed ?two) ?amount]
                       [(parse-long ?amount) ?bonus]
-                      [(hash-map :shock/effective-ac ?rating :shock/requires-capable-weapon? true) ?first]
-                      [(hash-map :shock/bonus ?bonus :shock/weapon-types #{:weapon/melee :weapon/unarmed}
-                                 :shock/minimum-hit-damage? true) ?second])
+                      [(vector (hash-map :ability/type :ability/shock :ability/description ?one
+                                         :shock/effective-ac ?rating :shock/requires-capable-weapon? true)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=Regular hits)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/shock :ability/description ?two0
+                                         :shock/bonus ?bonus
+                                         :shock/weapon-types #{:weapon/melee :weapon/unarmed})
+                               (hash-map :ability/type :ability/minimum-damage :ability/description ?two1
+                                         :shock/minimum-hit-damage? true)) ?second])
 
                  (and [(= ?id :focus/sniper)]
                       [(re-find ?die ?one) ?pool]
                       [(re-find ?signed ?two) ?digits]
                       [(parse-long ?digits) ?penalty]
-                      [(hash-map :check/scopes #{:check/execution-attack :check/target-shooting}
-                                 :check/dice ?pool :check/drop-lowest 1
-                                 :execution/weapon-types #{:weapon/firearm :weapon/bow}) ?first]
-                      [(hash-map :execution/physical-save-modifier ?penalty
-                                 :execution/successful-save-damage-multiplier 2) ?second])
+                      [(vector (hash-map :ability/type :ability/check :ability/description ?one
+                                         :check/scopes #{:check/execution-attack :check/target-shooting}
+                                         :check/dice ?pool :check/drop-lowest 1
+                                         :execution/weapon-types #{:weapon/firearm :weapon/bow})) ?first]
+                      [(vector (hash-map :ability/type :ability/execution-damage :ability/description ?two
+                                         :execution/physical-save-modifier ?penalty
+                                         :execution/successful-save-damage-multiplier 2)) ?second])
 
                  (and [(= ?id :focus/specialist)]
                       [(re-find ?die ?one) ?low]
                       [(re-find ?die ?two) ?high]
                       [(clojure.string/includes? ?two "drop the two lowest")]
-                      [(hash-map :check/chosen-skill? true :check/dice ?low :check/drop-lowest 1) ?first]
-                      [(hash-map :check/chosen-skill? true :check/dice ?high :check/drop-lowest 2) ?second])
+                      [(vector (hash-map :ability/type :ability/check :ability/description ?one
+                                         :check/chosen-skill? true :check/dice ?low :check/drop-lowest 1)) ?first]
+                      [(vector (hash-map :ability/type :ability/check :ability/description ?two
+                                         :check/chosen-skill? true :check/dice ?high :check/drop-lowest 2)) ?second])
 
                  (and [(= ?id :focus/star-captain)]
                       [(clojure.string/includes? ?intro "must take the captain’s role")]
@@ -1446,27 +1600,49 @@
                       [(parse-long ?points) ?command]
                       [(re-find ?integer ?two) ?percent]
                       [(parse-long ?percent) ?hp]
-                      [(hash-map :ship/requires-captain? true :ship/extra-command-points-per-turn ?command) ?first]
-                      [(hash-map :ship/temporary-hp-percent ?hp :ship/temporary-hp-spent-first? true
-                                 :ship/temporary-hp-per-combat? true :ship/crises-per-engagement 1
-                                 :ship/crisis-action :action/instant :ship/requires-explanation? true) ?second])
+                      [(vector (hash-map :ability/type :ability/command :ability/description ?one
+                                         :ship/requires-captain? true
+                                         :ship/extra-command-points-per-turn ?command)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=In addition, once)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/temporary-hp :ability/description ?two0
+                                         :ship/temporary-hp-percent ?hp :ship/temporary-hp-spent-first? true
+                                         :ship/temporary-hp-per-combat? true)
+                               (hash-map :ability/type :ability/crisis :ability/description ?two1
+                                         :ability/uses-per-engagement 1 :ability/action :action/instant
+                                         :ship/requires-explanation? true)) ?second])
 
                  (and [(= ?id :focus/starfarer)]
                       [(re-find ?integer ?one) ?digits]
                       [(parse-long ?digits) ?difficulty]
                       [(re-find ?drive ?two) [_ ?maximum]]
                       [(parse-long ?maximum) ?cap]
-                      [(hash-map :spike-drill/automatic-success-through ?difficulty) ?first]
-                      [(hash-map :spike-drill/pilot-multiplier 2 :spike-drill/drive-bonus 1
-                                 :spike-drill/drive-maximum ?cap :spike-drill/time-divisor 2) ?second])
+                      [(vector (hash-map :ability/type :ability/drill-success :ability/description ?one
+                                         :spike-drill/automatic-success-through ?difficulty)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=Spike drives|Spike drills)"))
+                       [?two0 ?two1 ?two2]]
+                      [(vector (hash-map :ability/type :ability/pilot :ability/description ?two0
+                                         :spike-drill/pilot-multiplier 2)
+                               (hash-map :ability/type :ability/drive :ability/description ?two1
+                                         :spike-drill/drive-bonus 1 :spike-drill/drive-maximum ?cap)
+                               (hash-map :ability/type :ability/drill-time :ability/description ?two2
+                                         :spike-drill/time-divisor 2)) ?second])
 
                  (and [(= ?id :focus/tinker)]
                       [(clojure.string/includes? ?one "Maintenance score is doubled")]
                       [(clojure.string/includes? ?two "one fewer pretech salvage part")]
-                      [(hash-map :mods/maintenance-multiplier 2 :mods/credit-divisor 2
-                                 :mods/types #{:mods/ship :mods/gear}) ?first]
-                      [(hash-map :mods/fix-bonus 1 :mods/advanced-salvage-reduction 1
-                                 :mods/salvage-minimum 0) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=Both ship)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/maintenance :ability/description ?one0
+                                         :mods/maintenance-multiplier 2)
+                               (hash-map :ability/type :ability/cost :ability/description ?one1
+                                         :mods/credit-divisor 2 :mods/types #{:mods/ship :mods/gear})) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=Advanced mods)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/fix :ability/description ?two0
+                                         :mods/fix-bonus 1)
+                               (hash-map :ability/type :ability/salvage :ability/description ?two1
+                                         :mods/advanced-salvage-reduction 1 :mods/salvage-minimum 0)) ?second])
 
                  (and [(= ?id :focus/unarmed-combatant)]
                       [(q [:find (distinct ?row) .
@@ -1481,22 +1657,42 @@
                       [(re-find ?tech ?two) [_ ?tl]]
                       [(parse-long ?tl) ?technology]
                       [(re-find ?die ?two) ?damage]
-                      [(hash-map :unarmed/damage-by-level ?damage-by-level :unarmed/free-hands-to-engage 1
-                                 :shock/skill :skill/punch :shock/minimum-skill-level 1
-                                 :shock/maximum-ac ?rating :shock/add-skill-twice? false) ?first]
-                      [(hash-map :armor/effective-tech-level ?technology :armor/weapon-types #{:weapon/unarmed}
-                                 :miss/skill :skill/punch :miss/damage ?damage) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=At Punch-1)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/damage :ability/description ?one0
+                                         :unarmed/damage-by-level ?damage-by-level
+                                         :unarmed/free-hands-to-engage 1)
+                               (hash-map :ability/type :ability/shock :ability/description ?one1
+                                         :shock/skill :skill/punch :shock/minimum-skill-level 1
+                                         :shock/maximum-ac ?rating :shock/add-skill-twice? false)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=Even on a miss)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/overcome-armor :ability/description ?two0
+                                         :armor/effective-tech-level ?technology
+                                         :armor/weapon-types #{:weapon/unarmed})
+                               (hash-map :ability/type :ability/miss-damage :ability/description ?two1
+                                         :miss/skill :skill/punch :miss/damage ?damage)) ?second])
 
                  (and [(= ?id :focus/wanderer)]
                       [(clojure.string/includes? ?one "no more than an hour")]
                       [(re-find ?die ?two) ?hours]
-                      [(hash-map :travel/basic-common-languages? true :travel/free-group-passage? true
-                                 :travel/traffic-required? true :travel/search-hours 1
-                                 :travel/work-may-be-required? true) ?first]
-                      [(hash-map :travel/paperwork-hours-die ?hours :travel/at-least-charter-speed? true
-                                 :travel/wanted-check-attribute :attribute/intelligence
-                                 :travel/wanted-check-skill :skill/administer
-                                 :travel/opposing-attribute :attribute/wisdom :travel/opposing-skill :skill/notice) ?second])
+                      [(clojure.string/split ?one (re-pattern " (?=You can always find)"))
+                       [?one0 ?one1]]
+                      [(vector (hash-map :ability/type :ability/languages :ability/description ?one0
+                                         :travel/basic-common-languages? true)
+                               (hash-map :ability/type :ability/passage :ability/description ?one1
+                                         :travel/free-group-passage? true :travel/traffic-required? true
+                                         :travel/search-hours 1 :travel/work-may-be-required? true)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=When finding transport)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/papers :ability/description ?two0
+                                         :travel/paperwork-hours-die ?hours
+                                         :travel/wanted-check-attribute :attribute/intelligence
+                                         :travel/wanted-check-skill :skill/administer
+                                         :travel/opposing-attribute :attribute/wisdom
+                                         :travel/opposing-skill :skill/notice)
+                               (hash-map :ability/type :ability/transport :ability/description ?two1
+                                         :travel/at-least-charter-speed? true)) ?second])
 
                  (and [(= ?id :focus/wild-psychic-talent)]
                       [(clojure.string/includes? ?two "maximum Effort of two points")]
@@ -1505,36 +1701,109 @@
                       [(second ?technique) ?technique-digits]
                       [(parse-long ?core-digits) ?core-level]
                       [(parse-long ?technique-digits) ?technique-level]
-                      [(hash-map :wild/effort 1 :wild/ability-picks 1 :wild/core-level ?core-level
-                                 :wild/technique-level ?technique-level :wild/standalone-required? true) ?first]
-                      [(hash-map :wild/effort 2 :wild/ability-picks 1 :wild/core-level ?core-level
-                                 :wild/technique-level ?technique-level :wild/may-augment-first? true) ?second]))
-               [(hash-map 1 ?first 2 ?second) ?benefits]
-               [(seq ?levels) [[?level ?text]]]
-               [(get ?benefits ?level) ?facts]
-               [(assoc ?facts :focus-benefit/focus ?id :focus-benefit/level ?level
-                       :focus-benefit/text ?text) ?entry]]
-             (:collection/items (foci db))
+                      [(vector (hash-map :ability/type :ability/power :ability/description ?one
+                                         :wild/effort 1 :wild/ability-picks 1 :wild/core-level ?core-level
+                                         :wild/technique-level ?technique-level
+                                         :wild/standalone-required? true)) ?first]
+                      [(clojure.string/split ?two (re-pattern " (?=You may pick a second)"))
+                       [?two0 ?two1]]
+                      [(vector (hash-map :ability/type :ability/effort :ability/description ?two0
+                                         :wild/effort 2)
+                               (hash-map :ability/type :ability/power :ability/description ?two1
+                                         :wild/ability-picks 1 :wild/core-level ?core-level
+                                         :wild/technique-level ?technique-level
+                                         :wild/may-augment-first? true)) ?second]))
+               [(into ?bonus-grants ?first) ?initial]
+               [(hash-map 1 ?initial 2 ?second) [[?level ?grants]]]
+               [(count ?grants) ?n]
+               [(range ?n) [?i ...]]
+               [(inc ?i) ?order]
+               [(nth ?grants ?i) ?grant]
+               [(get ?grant :ability/type) ?type]
+               [(name ?id) ?focus-slug]
+               [(name ?type) ?kind]
+               [(str ?focus-slug "-" ?level "-" ?kind) ?slug]
+               [(keyword "ability" ?slug) ?ident]
+               [(assoc ?grant :db/ident ?ident :ability/focus ?id
+                       :ability/level ?level :ability/order ?order) ?entry]]
+             db (focus-profiles db) skill-catalog-query skill-list-query < > #(str/ends-with? % ":")
+             (combat-skill-names (introduction db (:attribute-growth-rules introductions)))
+             bonus-skill-pattern #" or "
              #"\d+d\d+(?:\+\d+)?" #"\d+" #"[+-]\d+" #"AC (\d+)" #"TL(\d+)"
              #"level-(\d+)(?:,? they do | does )(\d+d\d+(?:\+\d+)?)"
              #"maximum of drive-(\d+)" #"level-(\d+)")]
-    (when-not (= 48 (count items))
-      (throw (ex-info "Expected both levels of the 24 leveled Free Edition foci"
-                      {:levels (count items)})))
+    (doseq [{:ability/keys [type eligible-skills description]} items
+            :when (= type :ability/bonus-skill)]
+      (when (or (empty? eligible-skills) (contains? eligible-skills :skill/unknown))
+        (throw (ex-info "Unrecognized focus bonus" {:text description}))))
+    (when-not (and (= 48 (count (set (map (juxt :ability/focus :ability/level) items))))
+                   (= (count items) (count (set (map :db/ident items)))))
+      (throw (ex-info "Missing or duplicate focus abilities" {:count (count items)})))
     (resource #'focus-benefits :collection/items items)))
 
 (comment
   (focus-benefits db))
 
+(defn foci
+  "Focus descriptions and integer levels. Unique Gift has no level entries."
+  {:query/book :stars-without-number :query/chapter :character-creation
+   :query/pages [20 23] :query/kind :entities
+   :resource/kind :collection :resource/entity :focus}
+  [db]
+  (let [items
+        (d/q '[:find (distinct ?entry) .
+               :in [?focus ...] ?abilities
+               :where
+               [(get ?focus :db/ident) ?id]
+               [(q [:find ?owner (distinct ?ref)
+                    :in [?ability ...]
+                    :where
+                    [(get ?ability :ability/focus) ?owner]
+                    [(get ?ability :db/ident) ?ref]]
+                   ?abilities) ?pairs]
+               [(into {} ?pairs) ?index]
+               [(get ?index ?id #{}) ?links]
+               [(assoc ?focus :focus/abilities ?links) ?entry]]
+             (focus-profiles db) (:collection/items (focus-benefits db)))]
+    (resource #'foci
+              (assoc (introduction db (:foci introductions))
+                     :collection/items items))))
+
+(comment
+  (foci db))
+
+;; The melee catalog groups weapons by size and technology (p. 68).
+;; Knives are small, swords and spears medium. Monoblades and thermal wires
+;; are advanced. The printed damage distinguishes each profile here.
+(def ^:private package-aliases
+  {"knife" :weapon/small-primitive-weapon
+   "spear" :weapon/medium-primitive-weapon
+   "monoblade knife" :weapon/small-advanced-weapon
+   "thermal knife" :weapon/small-advanced-weapon
+   "monoblade sword" :weapon/medium-advanced-weapon
+   "primitive hide armor" :armor/leather-jacks-thick-hides-quilted-armor
+   "primitive shield" :armor/shield
+   "postech toolkit" :equipment/toolkit-postech})
+
+(def ^:private package-quantities
+  {"rounds ammo" {:item/ref :equipment/ammo-20-rounds :item/unit :unit/round}
+   "type a cells" {:item/ref :equipment/power-cell-type-a :item/unit :unit/cell}
+   "days rations" {:item/ref :equipment/rations-1-day :item/unit :unit/day}
+   "m rope" {:item/ref :equipment/rope-20-meters :item/unit :unit/meter :item/tl-unspecified? true}
+   "lazarus patches" {:item/ref :equipment/lazarus-patch :item/unit :unit/item}
+   "doses of lift" {:item/ref :pharmaceutical/lift :item/unit :unit/dose}
+   "units of spare parts" {:item/ref :equipment/spare-parts :item/unit :unit/unit}
+   "line shunts" {:item/ref :equipment/line-shunt :item/unit :unit/item}})
+
 (defn equipment-packages
-  "Each starting package occupies its own PDF text object."
+  "Preserve position in each PDF text object, including credits in the middle of Scout."
   {:query/book :stars-without-number :query/chapter :character-creation
    :query/pages [25 25] :query/kind :entities
    :resource/kind :collection :resource/entity :equipment-package}
   [db]
   (let [items
         (d/q '[:find (distinct ?package) .
-               :in $ ?runs ?boundary? ?name-pattern
+               :in $ ?runs ?boundary? ?name-pattern ?money ?amount ?damage ?armor ?shield ?tech ?aliases ?units
                :where
                [(q ?runs $ 25) ?pairs]
                [(into (sorted-map) ?pairs) ?ordered]
@@ -1543,10 +1812,67 @@
                [(first ?group) ?name]
                [(string? ?name)]
                [(re-matches ?name-pattern ?name)]
+               [(com.shc.stars-without-numbers.chapters.shared/label-ident "equipment-package" ?name) ?id]
                [(rest ?group) ?rest]
-               [(vec ?rest) ?items]
-               [(hash-map :equipment-package/name ?name :equipment-package/items ?items) ?package]]
-             db page-runs keyword? #"[A-Z][a-z]+")]
+               [(vec ?rest) ?labels]
+               [(count ?labels) ?length]
+               [(range ?length) ?positions]
+               [(seq ?positions) [?i ...]]
+               [(nth ?labels ?i) ?cash]
+               [(re-matches ?money ?cash) [_ ?digits]]
+               [(parse-long ?digits) ?credits]
+               [(inc ?i) ?credit-order]
+               [(q [:find ?order ?entry
+                    :in ?lines [?index ...] ?skip ?quantity ?weapon ?ac ?bonus ?tl ?names ?measures
+                    :where
+                    [(not= ?index ?skip)]
+                    [(nth ?lines ?index) ?label]
+                    [(inc ?index) ?order]
+                    (or-join [?label ?facts]
+                      (and [(re-matches ?quantity ?label) [_ ?number ?what]]
+                           [(parse-long ?number) ?n]
+                           [(clojure.string/lower-case ?what) ?unit]
+                           [(get ?measures ?unit) ?stock]
+                           [(assoc ?stock :item/count ?n) ?facts])
+                      (and [(not (re-matches ?quantity ?label))]
+                           (or-join [?label ?title ?domain ?stats]
+                             (and [(re-matches ?weapon ?label) [_ ?title ?dice]]
+                                  [(identity "weapon") ?domain]
+                                  [(hash-map :damage/dice ?dice) ?stats])
+                             (and [(re-matches ?ac ?label) [_ ?title ?score]]
+                                  [(parse-long ?score) ?base]
+                                  [(identity "armor") ?domain]
+                                  [(hash-map :armor/ac ?base) ?stats])
+                             (and [(re-matches ?bonus ?label) [_ ?title ?modifier]]
+                                  [(parse-long ?modifier) ?plus]
+                                  [(identity "armor") ?domain]
+                                  [(hash-map :armor/ac-bonus ?plus) ?stats])
+                             (and [(re-matches ?tl ?label) [_ ?title ?level]]
+                                  [(parse-long ?level) ?rating]
+                                  [(identity "equipment") ?domain]
+                                  [(hash-map :item/tl ?rating) ?stats])
+                             (and [(not (clojure.string/includes? ?label "("))]
+                                  [(identity ?label) ?title]
+                                  [(identity "equipment") ?domain]
+                                  [(hash-map) ?stats]))
+                           [(clojure.string/lower-case ?title) ?key]
+                           [(com.shc.stars-without-numbers.chapters.shared/label-ident ?domain ?title) ?default]
+                           [(get ?names ?key ?default) ?ref]
+                           [(assoc ?stats :item/ref ?ref :item/count 1 :item/unit :unit/item) ?facts]))
+                    [(assoc ?facts :item/label ?label :item/order ?order) ?entry]]
+                   ?labels ?positions ?i ?amount ?damage ?armor ?shield ?tech ?aliases ?units) ?entries]
+               [(into (sorted-map) ?entries) ?by-position]
+               [(vals ?by-position) ?ordered-items]
+               [(vec ?ordered-items) ?gear]
+               [(hash-map :db/ident ?id :equipment-package/name ?name :equipment-package/items ?gear
+                          :equipment-package/credits ?credits :equipment-package/credits-label ?cash
+                          :equipment-package/credits-order ?credit-order) ?package]]
+             db page-runs keyword? #"[A-Z][a-z]+" #"(\d+) credits" #"(\d+) ?(.+)"
+             #"(.+) \((\d+d\d+(?:\+\d+)?) (?:damage|dmg)\)" #"(.+) \(AC (\d+)\)"
+             #"(.+) \(([+]\d+) AC\)" #"(.+) \(TL ?(\d+)\)" package-aliases package-quantities)]
+    (when-not (and (= 10 (count items) (count (set (map :db/ident items))))
+                   (= 71 (count (mapcat :equipment-package/items items))))
+      (throw (ex-info "Incomplete starting equipment on page 25" {:packages (mapv :db/ident items)})))
     (resource #'equipment-packages
               (assoc (introduction db (:equipment-packages introductions))
                      :collection/items items))))
@@ -1583,7 +1909,8 @@
                           [(hash-map :attributes/attribute-score ?score :attributes/modifier ?mod) ?value]]
                          ?columns ?normalize) ?pairs]
                      [(into {} ?pairs) ?attributes]
-                     [(hash-map :table/roll ?roll :class/name ?class :class/style ?style
+                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?class) ?class-id]
+                     [(hash-map :class/ref ?class-id :table/roll ?roll :class/name ?class :class/style ?style
                                 :class/attributes ?attributes :class/hp ?hp :class/attack-bonus ?attack) ?entry]]
                    db #"(?m)^(d\d+) Class and Style (.+) HP Atk. Bon.\n((?:\d .+\n)+)"
                    #"(?m)^(\d) (\w+) \((\w+)\) (.+) (\S+) ([+-]\d+)$"
@@ -1610,7 +1937,8 @@
                      [(parse-long ?face) ?roll]
                      [(clojure.string/split ?raw ?separator) ?skills]
                      [(com.shc.stars-without-numbers.chapters.character-creation/quick-skill-actions ?skills) ?actions]
-                     [(hash-map :table/roll ?roll :background/quick-actions ?actions
+                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "background" ?name) ?background-id]
+                     [(hash-map :background/ref ?background-id :table/roll ?roll :background/quick-actions ?actions
                                 :background/name ?name :background/quick-skills ?skills) ?entry]]
                    db #"(?m)^(d\d+) Background Skills\n((?:\d.+\n)+)" #"(?m)^(\d+) (\w+) (.+)$" #"[,.] "))))
 
@@ -1635,13 +1963,12 @@
                      [(parse-long ?digits) ?level]
                      [(str ?name "-" ?digits) ?label]
                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "training" ?label) ?action]
-                     [(hash-map :table/roll ?roll :table/action ?action :skill/name ?name
+                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "skill" ?name) ?skill-id]
+                     [(hash-map :skill/ref ?skill-id :table/roll ?roll :table/action ?action :skill/name ?name
                                 :skill/level ?level :skill/description ?description) ?entry]]
                    db #"(?m)^(d\d+) Psychic Skill\n((?:\d.+\n)+)" #"(?m)^(\d) (\w+)-(\d+), (.+)$"))
-             :psychic/class "Psychic"
-             :psychic/picks 2
-             :psychic/repeat-level 1
-             :psychic/free-technique-level-on-repeat 1)))
+             :class/ref :class/psychic
+             :psychic/selection :ability/psychic-bonus-skills)))
 
 (comment
   (psychic-skill-table db))
@@ -1680,7 +2007,8 @@
                    [(zipmap ?faces ?outcomes) [[?face ?picks]]]
                    [(parse-long ?face) ?roll]
                    [(vec ?picks) ?foci]
-                   [(hash-map :table/roll ?roll :class/name ?class
+                   [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?class) ?class-id]
+                   [(hash-map :class/ref ?class-id :table/roll ?roll :class/name ?class
                               :class/style ?style :class/foci ?foci) ?entry]]
                  db page-runs #(not= % "Class") #(and (string? %) (not (str/starts-with? % "Now roll")))
                  #(re-matches #"(\w+) \((\w+)\)" %)))))
@@ -1706,7 +2034,8 @@
                      (or-join [?roll ?result ?entry]
                        (and [(re-matches ?skill ?result) [_ ?name ?description]]
                             [(com.shc.stars-without-numbers.chapters.shared/label-ident "training" ?name) ?action]
-                            [(hash-map :table/roll ?roll :table/action ?action :skill/name ?name
+                            [(com.shc.stars-without-numbers.chapters.shared/label-ident "skill" ?name) ?skill-id]
+                            [(hash-map :skill/ref ?skill-id :table/roll ?roll :table/action ?action :skill/name ?name
                                        :skill/description ?description) ?entry])
                        (and [(not (clojure.string/includes? ?result ":"))]
                             [(com.shc.stars-without-numbers.chapters.shared/label-ident "training" ?result) ?action]
@@ -1864,30 +2193,19 @@
 (comment
   (character-creation-rules db))
 
-(defn backgrounds
-  "Join the d20 rows to their details by name, preserving both descriptions."
-  [db]
-  (->> (d/q '[:find [?background ...]
-              :in ?rows ?details
-              :where
-              [(q [:find ?name ?detail
-                   :in [?detail ...]
-                   :where [(get ?detail :background/name) ?name]]
-                  ?details) ?pairs]
-              [(into {} ?pairs) ?by-name]
-              [(seq ?rows) [?row ...]]
-              [(get ?row :background/name) ?name]
-              [(get ?row :background/description) ?blurb]
-              [(get ?by-name ?name {}) ?detail]
-              [(assoc ?row :background/blurb ?blurb) ?entry]
-              [(merge ?entry ?detail) ?background]]
-            (:table/rows (background-table db))
-            (:collection/items (background-details db)))
-       (sort-by :table/roll)
-       vec))
-
 (comment
-  (backgrounds db))
+  ;; In the published database, follow each roll to its full profile.
+  (d/q '[:find ?roll ?name ?blurb ?description
+         :where
+         [?table :table/name "Background"]
+         [?table :table/rows ?rows]
+         [?rows :schema/items ?row]
+         [?row :table/roll ?roll]
+         [?row :background/description ?blurb]
+         [?row :background/ref ?profile]
+         [?profile :background/name ?name]
+         [?profile :background/description ?description]]
+       db))
 
 (defn quick-focus-choices
   "Resolve printed choices to the catalogs. Preserve position and the two page 27 aliases."
@@ -1901,6 +2219,7 @@
            :where
            [(get ?table :table/rows) [?row ...]]
            [(get ?row :class/name) ?class]
+           [(get ?row :class/ref) ?class-id]
            [(get ?row :class/style) ?style]
            [(get ?row :table/roll) ?roll]
            [(get ?row :class/foci) ?labels]
@@ -1919,10 +2238,13 @@
                   [(get ?s :skill/name) ?skill-name]
                   [(get ?s :db/ident) ?skill]
                   [(hash-map :focus-choice/skill ?skill) ?facts]))
-           [(assoc ?facts :class/name ?class :class/style ?style :table/roll ?roll
+           [(assoc ?facts :class/ref ?class-id :class/name ?class :class/style ?style :table/roll ?roll
                    :focus-choice/index ?position :focus-choice/label ?label :focus-choice/focus ?id) ?entry]]
          (:table/tables (quick-focus-table db)) (:collection/items (foci db))
          (:collection/items (skills db)) #"/")))
 
 (comment
   (quick-focus-choices db))
+
+(comment
+  (d/close conn))
