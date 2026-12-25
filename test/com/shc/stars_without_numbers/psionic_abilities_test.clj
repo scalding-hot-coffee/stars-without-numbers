@@ -121,6 +121,44 @@
       (finally (d/close conn)))))
 
 (defn check-game [game]
+  (testing "Pre-core rules remain accessible independently of the core technique"
+    (is (= #{[:discipline/precognition :technique/oracle "Bending the Future" 36]
+             [:discipline/biopsionics :technique/psychic-succor "System Strain" 32]
+             [:discipline/telepathy :technique/telepathic-contact "Using and Detecting Telepathy" 40]}
+           (d/q '[:find ?discipline ?core ?title ?page
+                  :where
+                  [?d :discipline/rule ?rule]
+                  [?d :db/ident ?discipline]
+                  [?d :discipline/core ?technique]
+                  [?technique :db/ident ?core]
+                  [?rule :rule/name ?title]
+                  [?rule :section/page ?page]
+                  [?rule :rule/description _]] game))))
+  (testing "Tissue Integrity Field inherits the target cost once from Psychic Succor"
+    (is (= #{[1 2 :attribute/constitution]}
+           (d/q '[:find ?normal ?wounded ?attribute
+                  :where
+                  [?field :db/ident :technique/tissue-integrity-field]
+                  [?grant :ability/technique ?field]
+                  [?grant :technique/augments ?base]
+                  [?base :strain/target ?normal]
+                  [?base :strain/mortally-wounded ?wounded]
+                  [?base :strain/rule ?rule]
+                  [?discipline :discipline/core ?base]
+                  [?discipline :discipline/rule ?rule]
+                  [?rule :db/ident :swn.rule/system-strain]
+                  [?rule :strain/maximum-attribute ?attr]
+                  [?attr :db/ident ?attribute]
+                  (not [?grant :strain/rule _])] game))))
+  (testing "System Reset Inductor preserves permanent costs and maximizes strain later"
+    (is (= #{[true 48]}
+           (d/q '[:find ?temporary-only ?hours
+                  :where
+                  [?item :db/ident :artifact/system-reset-inductor]
+                  [?item :strain/rule ?rule]
+                  [?rule :db/ident :swn.rule/system-strain]
+                  [?item :strain/clears-nonpermanent? ?temporary-only]
+                  [?item :strain/maximum-after-hours ?hours]] game))))
   (testing "Psychic Refinement at level 3 has two distinct Effort grants and a replacement save bonus"
     (is (= 2 (d/q '[:find (sum ?bonus) .
                     :with ?grant

@@ -1193,7 +1193,8 @@
                 [(hash-map :focus/repeatable-for-different-skills? true) ?limits])
            (and [(= ?id :focus/unique-gift)]
                 [(clojure.string/includes? ?description "up to the GM")]
-                [(hash-map :focus/gm-defined? true :focus/may-require-system-strain? true) ?limits])
+                [(hash-map :focus/gm-defined? true :focus/may-require-system-strain? true
+                           :strain/rule :swn.rule/system-strain) ?limits])
            (and [(not (contains? #{:focus/psychic-training :focus/wild-psychic-talent
                                    :focus/specialist :focus/unique-gift
                                    :focus/armsman :focus/gunslinger} ?id))]

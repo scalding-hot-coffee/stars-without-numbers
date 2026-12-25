@@ -430,3 +430,27 @@ By contrast, the +3 psionic save bonus supersedes the +2 bonus.
 ## Verification
 
 Run `clojure -M:test` from the project root. To test separately from an open REPL, set `SWN_RULEBOOK_DIR` to a separate populated directory containing `db/`. Test the parent shape, parent-only die placement, printed roll coverage and source-specific exceptions. Keep generated databases and extracted assets local.
+
+### Rules between an introduction and a named feature
+
+Check each introduction against the printed page. A heading before the
+first feature can introduce a separate rule. Give the rule one stable
+identity and keep its printed name, description, page and mechanical
+facts together. A printed section is a position in the book. Do not mint
+a second identity for it. For example, Precognition refers directly to
+`:swn.rule/bending-the-future` via `:discipline/rule` and to Oracle via
+`:discipline/core`. Omit the rule link where there is no such heading.
+
+Preserve reading order in the chapter index. When a rule owns its prose,
+store only `:section/page`, `:section/index` and `:section/rule` at its
+position. Verify the original title and paragraphs can be reconstructed
+through that link. Test both direct and index references after publication.
+
+For a mechanic shared across chapters, link each direct cost, exception or
+recovery effect to that identity. Keep amounts, timing and who pays on
+the source that specifies them. A reference alone never implies a cost.
+For example, Psychic Succor owns the ordinary and mortally wounded
+target costs. Tissue Integrity Field reaches them via `:technique/augments`.
+Synthetic Adaptation changes who pays. An implant's permanent cost and a
+grant's activation cost are different facts. Test an inherited cost and
+a cross-chapter exception against the same rule after reopening the DB.

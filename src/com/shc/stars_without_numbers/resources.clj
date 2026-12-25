@@ -28,7 +28,7 @@
     :command/gain-skill :command/next-turn-penalty-skill :conversion/luck-save
     :conversion/monoblade :crew/no-npc-save :crisis/accept :crisis/save
     :cyberware/abilities :damage/default-bonus-skills :damage/skill :disarm/action
-    :disarm/attributes :discipline/core :discipline/skill :dislocation/locations :drone/action
+    :disarm/attributes :discipline/core :discipline/rule :discipline/skill :dislocation/locations :drone/action
     :drone/additional-links-skill :drone/alert-requires :drone/attribute :drone/best-skill-from
     :drone/charge :drone/command-action :dual-wield/skills :encumbrance/attribute
     :execution/attribute :execution/save :execution/skill :faction/tag :first-aid/skill
@@ -53,7 +53,7 @@
     :shock/bonus-skill :shock/skill :shove/gm-alternative :shove/hit-skill
     :shove/opposed-skills :slip/driver-attribute :slip/driver-difficulty-skill
     :slip/driver-skill :stabilize/action :stabilize/automatic :stabilize/best-modifier-from
-    :stabilize/skill :stim/unwilling-save :stowed/retrieve-action :strain/maximum-attribute
+    :stabilize/skill :stim/unwilling-save :stowed/retrieve-action :strain/maximum-attribute :strain/rule :section/rule
     :suppression/save :surge/save-penalty-skill :suspension/release
     :suspension/release-with-save :table/action :technique/action :technique/augments
     :technique/discipline-ref :technique/required-skill-options :technique/requires

@@ -54,7 +54,7 @@
             by-var (into {} (map (juxt identity #(% snapshot))) queries)
             results (into {} (for [[v result] by-var] [(:name (meta v)) result]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 194 (count by-var)))
+          (is (= 197 (count by-var)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
@@ -91,7 +91,7 @@
           (is (= 12 (count (set (map (comp :query/chapter meta) queries)))))
           (is (= #{'disciplines 'core-techniques 'techniques 'torching-table 'torching-actions 'psionics-rules
                    'psionic-training-rules 'effort-rules 'system-strain-rules
-                   'psionic-abilities}
+                   'bending-the-future-rules 'using-and-detecting-telepathy-rules 'psionic-abilities}
                  (set (map (comp :name meta) (ch/query-vars {:query/chapter :psionics})))))
           (is (= #{'core-technique-levels 'technique-effects}
                  (set (map (comp :name meta) (ch/query-vars {:query/intermediate? true})))))
@@ -100,9 +100,11 @@
                         rows (:sections/items (results name))]]
             (is (= (count rows) (count (set (map (juxt :section/page :section/index) rows)))) (str name))
             (is (every? #(and (<= start (:section/page %) end)
-                              (not (str/blank? (:section/title %)))
-                              (vector? (:section/paragraphs %))
-                              (seq (:section/paragraphs %))) rows) (str name))))
+                              (if (:section/rule %)
+                                (= #{:section/page :section/index :section/rule} (set (keys %)))
+                                (and (not (str/blank? (:section/title %)))
+                                     (vector? (:section/paragraphs %))
+                                     (seq (:section/paragraphs %))))) rows) (str name))))
 
         (testing "Character creation"
           (doseq [key '[character-creation-steps skills psychic-skills attribute-growth-rules
@@ -594,12 +596,17 @@
         (testing "Psionics and repeated headings"
           (is (= 6 (count (:collection/items (results 'disciplines))) (count (:collection/items (results 'core-techniques)))))
           (is (= 63 (count (:collection/items (results 'techniques)))))
-          (is (= (set (map :discipline/name (:collection/items (results 'disciplines))))
-                 (set (map :technique/discipline (:collection/items (results 'techniques))))))
+          (is (not-any? :technique/discipline (:collection/items (results 'techniques))))
+          (is (not-any? :discipline/core-technique (:collection/items (results 'disciplines))))
           (is (every? #(= (range 5) (keys (:technique/levels %))) (:collection/items (results 'core-techniques))))
-          (let [strain (first (filter #(= "System Strain" (:section/title %)) (:sections/items (results 'psionics-rules))))]
-            (is (= 32 (:section/page strain)))
-            (is (str/starts-with? (first (:section/paragraphs strain)) "Many curative")))
+          (let [sections (:sections/items (results 'psionics-rules))
+                rules (map results '[system-strain-rules bending-the-future-rules using-and-detecting-telepathy-rules])]
+            (is (not-any? :db/ident sections))
+            (is (= (set (map (juxt :section/page :db/ident) rules))
+                   (set (map (juxt :section/page :section/rule) (filter :section/rule sections)))))
+            (doseq [[rule start] (map vector rules ["Many curative" "Everything a precog" "Telepathy operates"])]
+              (is (str/starts-with? (:rule/description rule) start))
+              (is (= (:resource/name rule) (:rule/name rule)))))
           (is (= #{6 8 10 12 "14+"} (set (map :skill-check/difficulty (:table/rows (results 'skill-check-difficulties)))))))
 
         (testing "Systems preserve the sources and resolve cross-chapter references"
@@ -822,7 +829,7 @@
                 (try
                   (let [db (d/db game)]
                     (is (= (count records) (count (d/datoms db :ave :resource/query))))
-                    (is (= 1231 (count (d/datoms db :ave :db/ident))))
+                    (is (= 1241 (count (d/datoms db :ave :db/ident))))
                     (is (= (set (ch/query-symbols {}))
                            (set (d/q '[:find [?q ...] :where [_ :resource/query ?q]] db))))
                     (testing "Both background tables point to the same twenty profiles"
@@ -1005,7 +1012,8 @@
                         (is (= n (count (d/q '[:find ?grant :in $ ?edge :where
                                                [?grant ?edge ?owner] [?owner :db/ident _]]
                                              db edge))) (str edge)))
-                      (doseq [[attribute expected] {:row/crisis 10 :crisis/save 1 :crew/no-npc-save 1
+                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 3 :strain/rule 53
+                                                    :row/crisis 10 :crisis/save 1 :crew/no-npc-save 1
                                                     :mishap/recheck 3 :healing/add-skill 1 :stim/unwilling-save 1
                                                     :purchase/granted-asset 1 :attack/during 1 :homeworld/inherits 1}]
                         (is (= :db.type/ref (get-in (d/schema game) [attribute :db/valueType])) (str attribute))

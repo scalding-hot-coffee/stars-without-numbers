@@ -8,7 +8,7 @@ records and selected source passages, not a line-by-line rules verification.
 
 ## Implemented changes
 
-The revised edition has 194 published queries, two intermediate queries and 1,231 named entities.
+The revised edition has 197 published queries, two intermediate queries and 1,241 named entities.
 The tables below preserve the original findings and acceptance cases.
 
 | Area | Result |

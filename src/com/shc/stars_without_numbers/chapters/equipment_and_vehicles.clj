@@ -809,7 +809,9 @@
                            (hash-map :ability/type :ability/heritable :ability/description ?part1
                                      :ability/optional? true :ability/minimum-tl ?tl
                                      :ability/cost-multiplier ?factor
-                                     :implant/heritable-reversible? false)) ?grants])
+                                     :implant/heritable-reversible? false
+                                     :strain/rule :swn.rule/system-strain
+                                     :strain/further-major-alterations-permanent? true)) ?grants])
              (and [(= ?name "Dermal Armor")]
                   [(clojure.string/split ?text (re-pattern " (?=and is immune|A TL[0-9]+ version)"))
                    [?part0 ?part1 ?part2]]
@@ -841,9 +843,11 @@
                   [(clojure.string/split ?text (re-pattern " (?=In its intended)")) [?part0 ?part1]]
                   [(vector (hash-map :ability/type :ability/shock :ability/description ?part0
                                      :ability/action :action/instant :punch/nonlethal-bonus "2d4"
-                                     :punch/requires-hit? true :strain/per-use 1)
+                                     :punch/requires-hit? true
+                                     :strain/rule :swn.rule/system-strain :strain/per-use 1)
                            (hash-map :ability/type :ability/override :ability/description ?part1
-                                     :action/skills #{:skill/sneak :skill/fix} :strain/per-use 1
+                                     :action/skills #{:skill/sneak :skill/fix}
+                                     :strain/rule :swn.rule/system-strain :strain/per-use 1
                                      :override/requires-success? true)) ?grants])
              (and [(= ?name "Gecko Anchors")]
                   [(vector (hash-map :ability/type :ability/climbing :ability/description ?text
@@ -871,7 +875,7 @@
              (and [(= ?name "Immunofiltration System")]
                   [(clojure.string/split ?text (re-pattern " (?=Most of these systems)")) [?part0 ?part1]]
                   [(vector (hash-map :ability/type :ability/resistance :ability/description ?part0
-                                     :strain/to-resist 1 :resist/automatic? true
+                                     :strain/rule :swn.rule/system-strain :strain/to-resist 1 :resist/automatic? true
                                      :resist/exceptional-threat? false)
                            (hash-map :ability/type :ability/extra-save :ability/description ?part1
                                      :resist/exceptional-threat? true
@@ -916,7 +920,8 @@
              (and [(= ?name "Slowtime Window")]
                   [(vector (hash-map :ability/type :ability/surprise-immunity :ability/description ?text
                                      :initiative/surprise-immunity? true
-                                     :initiative/requires-activation? true :strain/per-activation 1)) ?grants])
+                                     :initiative/requires-activation? true
+                                     :strain/rule :swn.rule/system-strain :strain/per-activation 1)) ?grants])
              (and [(= ?name "Stabilization Overrides")]
                   [(clojure.string/split ?text (re-pattern " (?=Stabilization overrides tend)")) [?part0 ?part1]]
                   [(vector (hash-map :ability/type :ability/stabilization :ability/description ?part0
@@ -929,12 +934,13 @@
                   [(clojure.string/split ?text (re-pattern " (?=The dust can be pinged)")) [?part0 ?part1]]
                   [(vector (hash-map :ability/type :ability/trail :ability/description ?part0
                                      :tag/duration-hours 48 :tag/requires-touch? true
-                                     :strain/per-tag 1)
+                                     :strain/rule :swn.rule/system-strain :strain/per-tag 1)
                            (hash-map :ability/type :ability/ping :ability/description ?part1
                                      :transmit/meters 5000)) ?grants])
              (and [(= ?name "Toxin Injector")]
                   [(vector (hash-map :ability/type :ability/poison :ability/description ?text
-                                     :toxin/save :save/physical :save/modifier -2 :strain/per-attack 2
+                                     :toxin/save :save/physical :save/modifier -2
+                                     :strain/rule :swn.rule/system-strain :strain/per-attack 2
                                      :toxin/automatic-on-unsuspecting-contact? true
                                      :toxin/otherwise-requires-unarmored? true
                                      :check/skill :skill/punch :toxin/outcome-picks 1
@@ -942,7 +948,8 @@
              (and [(= ?name "Twitchlock Actuators")]
                   [(clojure.string/split ?text (re-pattern " (?=While the twitchlock)")) [?part0 ?part1]]
                   [(vector (hash-map :ability/type :ability/reroll :ability/description ?part0
-                                     :reroll/maximum 1 :strain/per-reroll 2
+                                     :reroll/maximum 1
+                                     :strain/rule :swn.rule/system-strain :strain/per-reroll 2
                                      :implant/requires-active? true
                                      :reroll/requires-manual-dexterity-or-aim? true
                                      :reroll/rolls #{:roll/attack :roll/skill-check})
@@ -981,7 +988,8 @@
                ?abilities) ?pairs]
            [(into {} ?pairs) ?index]
            [(get ?index ?id #{}) ?links]
-           [(assoc ?profile :cyberware/abilities ?links) ?entry]]
+           [(assoc ?profile :cyberware/abilities ?links
+                            :strain/rule :swn.rule/system-strain :strain/until-surgical-removal? true) ?entry]]
          (cyberware-profiles db) (:collection/items (cyberware-abilities db)))))
 
 (defn grenade-rules
@@ -1294,30 +1302,36 @@
            (or-join [?name ?facts]
              (and [(= ?name "Bezoar")]
                   [(hash-map :treatment/dice "1d6" :treatment/failure 1 :treatment/cure-hours 24
-                             :strain/per-use 1) ?facts])
+                             :strain/rule :swn.rule/system-strain :strain/per-use 1) ?facts])
              (and [(= ?name "Brainwave")]
-                  [(hash-map :effort/maximum-bonus 2 :duration/minutes 60 :strain/at-end 4
+                  [(hash-map :effort/maximum-bonus 2 :duration/minutes 60
+                             :strain/rule :swn.rule/system-strain :strain/at-end 4
                              :stim/maximum-active-doses 1 :stim/unconscious-at-max-strain-minutes 60) ?facts])
              (and [(= ?name "Hush")]
                   [(hash-map :duration/base-minutes 60 :duration/minutes-per-heal 180
                              :stim/prevents-combat? true :stim/prevents-communication? true) ?facts])
              (and [(= ?name "Lift")]
                   [(hash-map :healing/dice "1d8" :healing/add-skill :skill/heal :healing/rest-minutes 5
-                             :healing/requires-stabilization? true :strain/per-use 1 :stim/extra-heal-per-prior-dose-today 1) ?facts])
+                             :healing/requires-stabilization? true
+                             :strain/rule :swn.rule/system-strain :strain/per-use 1 :stim/extra-heal-per-prior-dose-today 1) ?facts])
              (and [(= ?name "Pretech Cosmetic")]
-                  [(hash-map :healing/dice "1d6" :strain/per-use 1) ?facts])
+                  [(hash-map :healing/dice "1d6"
+                             :strain/rule :swn.rule/system-strain :strain/per-use 1) ?facts])
              (and [(= ?name "Psych")]
-                  [(hash-map :morale/score 12 :check/bonus 1 :duration/minutes 15 :strain/per-use 1
+                  [(hash-map :morale/score 12 :check/bonus 1 :duration/minutes 15
+                             :strain/rule :swn.rule/system-strain :strain/per-use 1
                              :stim/ignores-cover? true) ?facts])
              (and [(= ?name "Reverie")]
-                  [(hash-map :duration/minutes 10 :strain/per-use 2 :stim/point-blank-difficulty 7
+                  [(hash-map :duration/minutes 10
+                             :strain/rule :swn.rule/system-strain :strain/per-use 2 :stim/point-blank-difficulty 7
                              :stim/normal-difficulty 9 :stim/long-difficulty 11) ?facts])
              (and [(= ?name "Squeal")]
                   [(hash-map :duration/minutes 5 :stim/unwilling-save :save/physical
                              :stim/unconscious-hours "1d6") ?facts])
              (and [(= ?name "Tsunami")]
                   [(hash-map :morale/score 12 :hp/temporary 10 :duration/minutes 10
-                             :attack/modifier 2 :strain/per-use 2) ?facts]))
+                             :attack/modifier 2
+                             :strain/rule :swn.rule/system-strain :strain/per-use 2) ?facts]))
            [(merge ?stats ?requirements ?facts) ?stim]
            [(assoc ?stim :db/ident ?id :section/page ?page :stim/description ?text) ?entry]]
          (:sections/items (equipment-and-vehicles-rules db)) (general-equipment-source db)
@@ -1344,6 +1358,45 @@
                       :mod/maximum-check-bonus ?skill :mod/installations-per-item 1) ?rule]]
          (:sections/items (equipment-and-vehicles-rules db))
          #"stack beyond a \+(\d+) bonus to AC, hit rolls or damage rolls.*?more than \+(\d+).*?installed once")))
+
+(defn artifact-strain-effects
+  "Artifact rules that add, remove or prevent recovery of System Strain."
+  {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
+   :query/pages [88 89] :query/kind :entities
+   :resource/kind :collection :resource/entity :artifact :resource/name "Artifact System Strain"}
+  [db]
+  (resource #'artifact-strain-effects :collection/items
+    (d/q '[:find (distinct ?entry) .
+           :in [?section ...] ?pattern
+           :where
+           [(get ?section :section/page) ?page]
+           [(<= 88 ?page 89)]
+           [(get ?section :section/paragraphs) [?text ...]]
+           [(clojure.string/includes? ?text "System Strain")]
+           [(re-matches ?pattern ?text) [_ ?name ?description]]
+           [(com.shc.stars-without-numbers.chapters.shared/label-ident "artifact" ?name) ?id]
+           (or-join [?id ?facts]
+             (and [(= ?id :artifact/tempus-fugit)]
+                  [(hash-map :strain/after-bonus-action-dice "1d4" :strain/per-prior-use 1
+                             :strain/prior-use-hours 24 :strain/unconscious-at-maximum-minutes 60) ?facts])
+             (and [(= ?id :artifact/terminus-est)]
+                  [(hash-map :strain/per-multiple-nomination-round 2) ?facts])
+             (and [(= ?id :artifact/integrity-stims)]
+                  [(hash-map :strain/per-use 1 :strain/extra-after-first-dose-in-round 1) ?facts])
+             (and [(= ?id :artifact/juggernaut-stims)]
+                  [(hash-map :strain/per-use 1) ?facts])
+             (and [(= ?id :artifact/micropurgator-stims)]
+                  [(hash-map :strain/recovery-dice "1d4" :strain/minimum-dose-interval-hours 24) ?facts])
+             (and [(= ?id :artifact/redivivus-sheath)]
+                  [(hash-map :strain/maximum-on-revival? true) ?facts])
+             (and [(= ?id :artifact/system-reset-inductor)]
+                  [(hash-map :strain/clears-nonpermanent? true :strain/maximum-after-hours 48
+                             :strain/coma-hours 48) ?facts])
+             (and [(= ?id :artifact/wideawake-serum)]
+                  [(hash-map :strain/blocks-recovery-while-active? true :duration/maximum-days 7) ?facts]))
+           [(assoc ?facts :db/ident ?id :artifact/name ?name :artifact/description ?description
+                   :section/page ?page :strain/rule :swn.rule/system-strain) ?entry]]
+         (:sections/items (equipment-and-vehicles-rules db)) #"(?s)([^:]+): (.+)")))
 
 (comment
   ;; Load this file, then evaluate the do form once in this namespace.
@@ -1450,5 +1503,7 @@
   (pharmaceutical-effects db)
 
   (equipment-mod-limits db)
+
+  (artifact-strain-effects db)
 
   (d/close conn))

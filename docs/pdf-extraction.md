@@ -613,6 +613,41 @@ listed facts are available. Other conditions can still require reading the text.
 
 ### Follow a rule to its effects
 
+Three disciplines have a separate heading before the core technique.
+Follow `:discipline/rule` directly to the rule's `:rule/name`,
+`:rule/description`, printed page and any mechanical fields. For example,
+Precognition links to Bending the Future on page 36 and has Oracle as its
+core technique. Biopsionics and Psychic Succor both refer to
+`:swn.rule/system-strain`.
+
+When rendering `psionics-rules` in page and index order, an entry with
+`:section/rule` points to the same rule. Read its title and text there.
+The remaining entries carry their own title and paragraphs.
+
+```clojure
+(d/q '[:find ?discipline ?title ?page ?core
+       :where
+       [?d :discipline/name ?discipline]
+       [?d :discipline/rule ?rule]
+       [?rule :rule/name ?title]
+       [?rule :section/page ?page]
+       [?d :discipline/core ?technique]
+       [?technique :technique/name ?core]] game)
+
+(d/q '[:find ?id
+       :where
+       [?rule :db/ident :swn.rule/system-strain]
+       [?source :strain/rule ?rule]
+       [?source :db/ident ?id]] game)
+```
+
+The second query lists direct uses, including exceptions. Psychic Succor
+owns its target costs. Trace an upgrade via `:technique/augments` to find
+inherited costs. Synthetic Adaptation redirects payment. Cyberware profiles
+carry permanent strain, while individual grants can incur extra costs.
+`artifact-strain-effects` includes both increases and recovery effects from
+pages 88–89. A rule link alone does not tell you how much strain to add.
+
 `psionic-abilities` publishes 118 grants from the 93 printed technique
 levels and effects. `core-technique-levels` and `technique-effects` are
 intermediate queries. Call them directly for inspection. Join on `:ability/technique` and filter by `:ability/level`. Level

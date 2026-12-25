@@ -11,8 +11,11 @@
 (def ^:private discipline-pattern
   #"(?ms)^(3[2468]|4[02])• (\w+)\n\2\n(.*?)^Core Technique- ([^\n]+)\n(.*?)(?=^[^\n]+ Level-[1-4]\h*$)")
 
+(def ^:private discipline-heading
+  #"(?m)^(?:System Strain|Bending the Future|Using and Detecting Telepathy)$")
+
 (defn disciplines
-  "The six disciplines with their introductions and core technique names."
+  "The six disciplines with introductions and references to skills, core techniques and introductory rules."
   {:query/book :stars-without-number :query/chapter :psionics
    :query/pages [32 43] :query/kind :entities
    :resource/kind :collection :resource/entity :discipline
@@ -26,15 +29,21 @@
              [(re-seq ?pattern ?text) [[_ ?number ?name ?intro ?core _]]]
              [(parse-long ?number) ?page]
              [(clojure.string/split ?intro ?subheading 2) [?body]]
+             (or-join [?intro ?subheading ?links]
+               (and [(re-find ?subheading ?intro) ?title]
+                    [(com.shc.stars-without-numbers.chapters.shared/label-ident "swn.rule" ?title) ?rule]
+                    [(hash-map :discipline/rule ?rule) ?links])
+               (and [(not (re-find ?subheading ?intro))]
+                    [(hash-map) ?links]))
              [(?clean ?body) ?description]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "discipline" ?name) ?id]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "skill" ?name) ?skill]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "technique" ?core) ?core-id]
-             [(hash-map :db/ident ?id :discipline/skill ?skill :discipline/core ?core-id
+             [(assoc ?links :db/ident ?id :discipline/skill ?skill :discipline/core ?core-id
                         :discipline/name ?name :discipline/description ?description
-                        :discipline/core-technique ?core :section/page ?page) ?entry]]
+                        :section/page ?page) ?entry]]
            db discipline-pattern
-           #"(?m)^(?:System Strain|Bending the Future|Using and Detecting Telepathy)$" prose)))
+           discipline-heading prose)))
 
 (defn core-techniques
   "Each discipline's core technique with integer levels 0 through 4."
@@ -58,10 +67,11 @@
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "discipline" ?discipline) ?ref]
              (or-join [?id ?description ?base]
                (and [(= ?id :technique/psychic-succor)]
+                    [(clojure.string/includes? ?description "one point of System Strain to the target, or two points if they were mortally wounded")]
                     [(clojure.string/includes? ?description "for the rest of that scene") ?repeat]
                     [(hash-map :technique/action :action/main :effort/commitment :effort/day
                                :succor/reuse-within-scene? ?repeat :technique/touch? true
-                               :strain/target 1 :strain/mortally-wounded 2) ?base])
+                               :strain/rule :swn.rule/system-strain :strain/target 1 :strain/mortally-wounded 2) ?base])
                (and [(= ?id :technique/psychic-refinement)]
                     [(hash-map :technique/passive? true) ?base])
                (and [(= ?id :technique/oracle)]
@@ -87,7 +97,7 @@
                                :apportation/passengers-willing-and-touched? true
                                :apportation/abort-unsafe? true :apportation/abort-spends-action-and-effort? true) ?base]))
              [(assoc ?base :db/ident ?id :technique/discipline-ref ?ref
-                        :technique/name ?name :technique/discipline ?discipline
+                        :technique/name ?name
                         :technique/description ?description :technique/levels ?levels
                         :section/page ?page) ?entry]]
            db discipline-pattern #"(?m)^Level-0:" level-query level-pattern prose
@@ -116,7 +126,7 @@
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "technique" ?name) ?id]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "discipline" ?discipline) ?ref]
              [(hash-map :db/ident ?id :technique/discipline-ref ?ref
-                        :technique/name ?name :technique/discipline ?discipline
+                        :technique/name ?name
                         :technique/level ?level :technique/description ?description
                         :section/page ?page) ?entry]]
            db #"(?ms)^(32• Biopsionics\n.*?)^SYSTEMS$"
@@ -306,7 +316,8 @@
                       [(hash-map :technique/action ?action :effort/commitment :effort/maintained
                                  :technique/touch? true :metamorph/mass-variation-percent ?n
                                  :metamorph/armor-class ?armor :metamorph/flight? false
-                                 :metamorph/other-target-limit-km 100 :strain/target 1
+                                 :metamorph/other-target-limit-km 100
+                                 :strain/rule :swn.rule/system-strain :strain/target 1
                                  :metamorph/strain-recovers-while-active? false) ?facts])
 
                  (and [(= ?id :technique/teratic-overload)]
@@ -329,7 +340,8 @@
                       [(re-seq ?integer ?text) [?a ?b]]
                       [(parse-long ?a) ?bonus]
                       [(parse-long ?b) ?hp]
-                      [(hash-map :technique/action ?action :effort/commitment ?cost :strain/target 2
+                      [(hash-map :technique/action ?action :effort/commitment ?cost
+                                 :strain/rule :swn.rule/system-strain :strain/target 2
                                  :technique/uses-per-target-per-scene 1 :technique/duration :duration/scene
                                  :optimization/bonus ?bonus :optimization/temporary-hp ?hp
                                  :optimization/attributes #{:attribute/strength :attribute/dexterity}
@@ -340,7 +352,8 @@
                       [(re-find ?integer ?text) ?n-text]
                       [(parse-long ?n-text) ?n]
                       [(hash-map :reconstruction/regeneration-hours ?n :reconstruction/maximum-delay-days 7
-                                 :reconstruction/maximum-strain-days 7 :reconstruction/zero-hp-fatal-during-recovery? true
+                                 :strain/rule :swn.rule/system-strain :reconstruction/maximum-strain-days 7
+                                 :reconstruction/zero-hp-fatal-during-recovery? true
                                  :reconstruction/permanent-loss 1 :reconstruction/choice :attribute-group/any-stat) ?facts])
 
 
@@ -370,7 +383,8 @@
                           ?text ?skill) ?options]
                       [(hash-map :technique/required-skill-options ?options :technique/minimum-skill-level ?minimum
                                  :adaptation/disciplines #{:discipline/telepathy :discipline/biopsionics}
-                                 :adaptation/intelligent-only? true :strain/paid-by-user? true) ?facts])
+                                 :adaptation/intelligent-only? true
+                                 :strain/rule :swn.rule/system-strain :strain/paid-by-user? true) ?facts])
 
                  (and [(= ?id :technique/neural-trap)]
                       [(clojure.string/includes? ?text "voluntarily fail")]
@@ -1174,28 +1188,40 @@
                                :torching/other-outcome :torching/dead-or-nonviable}})))
 
 (defn psionics-rules
-  "Psionics rules and sidebars, including the continuation after the torching table."
+  "Chapter prose in printed positions. Named discipline rules appear as :section/rule references."
   {:query/book :stars-without-number :query/chapter :psionics
    :query/pages [29 43] :query/kind :rules
    :resource/kind :sections :resource/entity :section
    :resource/name "Psionics"}
   [db]
   (resource #'psionics-rules :sections/items
-            (d/q section-query db
-                 [[29 0 #"(?ms)^(PSIONICS)\n(.*?)^Psychic Characters and Training$"]
-                  [29 1 #"(?ms)^(Psychic Characters and Training)\n(.*?)^Psionic Skills$"]
-                  [30 0 #"(?ms)^(Psionic Skills)\n(.*?)^Psionic Powers and Techniques$"]
-                  [30 1 #"(?ms)^(Psionic Powers and Techniques)\n(.*?)^Psionics •31"]
-                  [31 0 #"(?ms)^(Effort and Psychic Abilities)\n(.*?)^Torching$"]
-                  [31 1 #"(?ms)^(Torching)\n(.*?)^Attitudes Toward Psychics$"]
-                  [31 2 #"(?ms)^(Attitudes Toward Psychics)\n(.*?)^32•"]
-                  [32 0 #"(?ms)^(System Strain)\n(Many curative.*?)^Core Technique-"]
-                  [33 0 #"(?ms)^(Biopsionics and Hospitals)\n(.*?)^Biopsionics •33"]
-                  [36 0 #"(?ms)^(Bending the Future)\n(.*?)^Core Technique-"]
-                  [39 0 #"(?ms)^(Bot Scrapping)\n(.*?)^Telekinesis •39"]
-                  [40 0 #"(?ms)^(Using and Detecting Telepathy)\n(.*?)^Core Technique-"]
-                  [41 0 #"(?ms)^(Telepathic Control)\n(.*?)^Telepathy •41"]]
-                 #(paragraphs (str/replace % #"(?m)^(?:30• Psionics\n|d6 Torching Result\n(?:\d.+\n)+)" "")))))
+    (d/q '[:find (distinct ?entry) .
+           :in [?section ...] ?heading
+           :where
+           [(get ?section :section/title) ?title]
+           (or-join [?section ?title ?heading ?entry]
+             (and [(re-matches ?heading ?title)]
+                  [(com.shc.stars-without-numbers.chapters.shared/label-ident "swn.rule" ?title) ?rule]
+                  [(select-keys ?section [:section/page :section/index]) ?position]
+                  [(assoc ?position :section/rule ?rule) ?entry])
+             (and [(not (re-matches ?heading ?title))]
+                  [(identity ?section) ?entry]))]
+         (d/q section-query db
+              [[29 0 #"(?ms)^(PSIONICS)\n(.*?)^Psychic Characters and Training$"]
+               [29 1 #"(?ms)^(Psychic Characters and Training)\n(.*?)^Psionic Skills$"]
+               [30 0 #"(?ms)^(Psionic Skills)\n(.*?)^Psionic Powers and Techniques$"]
+               [30 1 #"(?ms)^(Psionic Powers and Techniques)\n(.*?)^Psionics •31"]
+               [31 0 #"(?ms)^(Effort and Psychic Abilities)\n(.*?)^Torching$"]
+               [31 1 #"(?ms)^(Torching)\n(.*?)^Attitudes Toward Psychics$"]
+               [31 2 #"(?ms)^(Attitudes Toward Psychics)\n(.*?)^32•"]
+               [32 0 #"(?ms)^(System Strain)\n(Many curative.*?)^Core Technique-"]
+               [33 0 #"(?ms)^(Biopsionics and Hospitals)\n(.*?)^Biopsionics •33"]
+               [36 0 #"(?ms)^(Bending the Future)\n(.*?)^Core Technique-"]
+               [39 0 #"(?ms)^(Bot Scrapping)\n(.*?)^Telekinesis •39"]
+               [40 0 #"(?ms)^(Using and Detecting Telepathy)\n(.*?)^Core Technique-"]
+               [41 0 #"(?ms)^(Telepathic Control)\n(.*?)^Telepathy •41"]]
+              #(paragraphs (str/replace % #"(?m)^(?:30• Psionics\n|d6 Torching Result\n(?:\d.+\n)+)" "")))
+         discipline-heading)))
 
 (defn psionic-training-rules
   "Core access, additional purchases and retraining on printed page 30."
@@ -1252,28 +1278,56 @@
              db #"(?ms)^Effort and Psychic Abilities\n(.*?)^d6 Torching Result$" prose)]
     (resource #'effort-rules rule)))
 
+(def ^:private discipline-rule-query
+  '[:find ?rule .
+    :in $ ?pattern ?heading ?page ?clean
+    :where
+    [_ :PDFTextStripper/getText ?text]
+    [(re-seq ?pattern ?text) [[_ ?number _ ?intro _ _]]]
+    [(= (parse-long ?number) ?page)]
+    [(re-find ?heading ?intro) ?title]
+    [(clojure.string/split ?intro ?heading 2) [_ ?body]]
+    [(?clean ?body) ?description]
+    [(com.shc.stars-without-numbers.chapters.shared/label-ident "swn.rule" ?title) ?id]
+    [(hash-map :db/ident ?id :rule/name ?title :rule/description ?description
+               :section/page ?page) ?rule]])
+
 (defn system-strain-rules
   {:query/book :stars-without-number :query/chapter :psionics
    :query/pages [32 32] :query/kind :entities
    :resource/kind :rule :resource/entity :system-strain :resource/name "System Strain"}
   [db]
-  (let [rule
-        (d/q '[:find ?rule .
-               :in $ ?section ?clean ?limit
-               :where
-               [_ :PDFTextStripper/getText ?text]
-               [(re-find ?section ?text) [_ ?body]]
-               [(?clean ?body) ?rules]
-               [(re-find ?limit ?rules) [_ ?name]]
-               [(com.shc.stars-without-numbers.chapters.shared/label-ident "attribute" ?name) ?ref]
-               [(clojure.string/includes? ?rules "one point after each night of rest")]
-               [(clojure.string/includes? ?rules "not compromised by sickness or privation")]
-               [(hash-map :db/ident :swn.rule/system-strain :strain/maximum-attribute ?ref
-                          :strain/effect-fails-above-maximum? true :strain/recovery-per-night 1
-                          :strain/requires-food? true :strain/blocked-by #{:strain/sickness :strain/privation}) ?rule]]
-             db #"(?ms)^System Strain\n(Many curative.*?)^Core Technique-" prose
-             #"exceed their (\w+) score, the effect fails")]
-    (resource #'system-strain-rules rule)))
+  (resource #'system-strain-rules
+    (d/q '[:find ?rule .
+           :in ?base ?limit
+           :where
+           [(get ?base :rule/description) ?rules]
+           [(re-find ?limit ?rules) [_ ?name]]
+           [(com.shc.stars-without-numbers.chapters.shared/label-ident "attribute" ?name) ?ref]
+           [(clojure.string/includes? ?rules "one point after each night of rest")]
+           [(clojure.string/includes? ?rules "not compromised by sickness or privation")]
+           [(assoc ?base :strain/maximum-attribute ?ref
+                   :strain/effect-fails-above-maximum? true :strain/recovery-per-night 1
+                   :strain/requires-food? true :strain/blocked-by #{:strain/sickness :strain/privation}) ?rule]]
+         (d/q discipline-rule-query db discipline-pattern discipline-heading 32 prose)
+         #"exceed their (\w+) score, the effect fails")))
+
+(defn bending-the-future-rules
+  {:query/book :stars-without-number :query/chapter :psionics
+   :query/pages [36 36] :query/kind :entities
+   :resource/kind :rule :resource/entity :bending-the-future :resource/name "Bending the Future"}
+  [db]
+  (resource #'bending-the-future-rules
+    (d/q discipline-rule-query db discipline-pattern discipline-heading 36 prose)))
+
+(defn using-and-detecting-telepathy-rules
+  {:query/book :stars-without-number :query/chapter :psionics
+   :query/pages [40 40] :query/kind :entities
+   :resource/kind :rule :resource/entity :using-and-detecting-telepathy
+   :resource/name "Using and Detecting Telepathy"}
+  [db]
+  (resource #'using-and-detecting-telepathy-rules
+    (d/q discipline-rule-query db discipline-pattern discipline-heading 40 prose)))
 
 (comment
   ;; Load this file, then evaluate the do form once in this namespace.
@@ -1306,5 +1360,9 @@
   (effort-rules db)
 
   (system-strain-rules db)
+
+  (bending-the-future-rules db)
+
+  (using-and-detecting-telepathy-rules db)
 
   (d/close conn))
