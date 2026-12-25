@@ -1,7 +1,7 @@
 (ns com.shc.stars-without-numbers.chapters.equipment-and-vehicles
   (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource prose table cell-value chapter-rules stat-table]]))
+             :refer [resource index-table prose table cell-value chapter-rules stat-table]]))
 
 ;;; Equipment and Vehicles
 
@@ -116,30 +116,32 @@
     (when-not rule (throw (ex-info "Missing Heavy Weapons" {:page 69})))
     (resource #'suppression-rules rule)))
 
+(defn- armor-items-source [db]
+  (table :reference ["Armor Type" "Armor Class" "Cost" "Enc." "Tech Level"]
+    (d/q '[:find (distinct ?entry) .
+           :in $ ?header ?category ?row ?value
+           :where
+           [_ :PDFTextStripper/getText ?text]
+           [(re-find ?header ?text) [_ ?table]]
+           [(re-seq ?category ?table) [[_ ?type ?body]]]
+           [(re-seq ?row ?body) [[_ ?name ?armor ?price ?weight ?tech]]]
+           [(?value ?armor) ?ac]
+           [(?value ?price) ?cost]
+           [(parse-long ?weight) ?enc]
+           [(parse-long ?tech) ?tl]
+           [(com.shc.stars-without-numbers.chapters.shared/label-ident "armor" ?name) ?id]
+           [(hash-map :row/armor ?id :armor/name ?name :armor/category ?type :armor/ac ?ac
+                      :armor/cost ?cost :armor/enc ?enc :armor/tl ?tl) ?entry]]
+         db #"(?ms)^Armor Type Armor Class Cost Enc. Tech Level\n(.*?)^66•"
+         #"(?ms)^(\w+ Armor)\n(.*?)(?=^\w+ Armor$|\z)"
+         #"(?m)^(.+?) (\d+(?:/\+1 bonus)?) ([\d,]+) (\d+) (\d+)$" cell-value)))
+
 (defn armor-items
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [65 65] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :armor}
   [db]
-  (resource #'armor-items
-      (table :reference ["Armor Type" "Armor Class" "Cost" "Enc." "Tech Level"]
-        (d/q '[:find (distinct ?entry) .
-               :in $ ?header ?category ?row ?value
-               :where
-               [_ :PDFTextStripper/getText ?text]
-               [(re-find ?header ?text) [_ ?table]]
-               [(re-seq ?category ?table) [[_ ?type ?body]]]
-               [(re-seq ?row ?body) [[_ ?name ?armor ?price ?weight ?tech]]]
-               [(?value ?armor) ?ac]
-               [(?value ?price) ?cost]
-               [(parse-long ?weight) ?enc]
-               [(parse-long ?tech) ?tl]
-               [(com.shc.stars-without-numbers.chapters.shared/label-ident "armor" ?name) ?id]
-               [(hash-map :armor/ref ?id :armor/name ?name :armor/category ?type :armor/ac ?ac
-                          :armor/cost ?cost :armor/enc ?enc :armor/tl ?tl) ?entry]]
-             db #"(?ms)^Armor Type Armor Class Cost Enc. Tech Level\n(.*?)^66•"
-             #"(?ms)^(\w+ Armor)\n(.*?)(?=^\w+ Armor$|\z)"
-             #"(?m)^(.+?) (\d+(?:/\+1 bonus)?) ([\d,]+) (\d+) (\d+)$" cell-value))))
+  (resource #'armor-items (index-table (armor-items-source db) :row/armor)))
 
 (defn armor-effects
   "Shield and Force Pavis share the shield rules. Primitive suits have only a category description."
@@ -151,7 +153,7 @@
     (d/q '[:find (distinct ?entry) .
            :in [?row ...] [?section ...] ?article ?shield
            :where
-           [(get ?row :armor/ref) ?id]
+           [(get ?row :row/armor) ?id]
            [(get ?row :armor/name) ?name]
            [(get ?row :armor/category) ?category]
            [(get ?section :section/title) ?title]
@@ -183,22 +185,24 @@
                   [(clojure.string/starts-with? ?line ?label)]
                   [(not (re-find (re-pattern " [0-9]+ [0-9,]+ [0-9]+ [0-9]+$") ?description))]
                   [(identity {}) ?facts]))
-           [(dissoc ?row :armor/ref) ?stats]
+           [(dissoc ?row :row/armor) ?stats]
            [(merge ?stats ?facts) ?armor]
            [(assoc ?armor :db/ident ?id :section/page ?page :armor/description ?description) ?entry]]
-         (:table/rows (armor-items db)) (:sections/items (equipment-and-vehicles-rules db))
+         (:table/rows (armor-items-source db)) (:sections/items (equipment-and-vehicles-rules db))
          #"^(?:An? |The )?“?" #"(\d+)/\+(\d+) bonus")))
+
+(defn- ranged-weapons-source [db]
+  (stat-table db :reference ["Ranged Weapon" "Dmg." "Range" "Cost" "Magazine" "Attr." "Enc" "TL"]
+              #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\w+) (\d+) (\d+)\h*$"
+              [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/attribute :weapon/enc :weapon/tl]
+              :reference [:row/weapon "weapon"]))
 
 (defn ranged-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [67 67] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :weapon}
   [db]
-  (resource #'ranged-weapons
-      (stat-table db :reference ["Ranged Weapon" "Dmg." "Range" "Cost" "Magazine" "Attr." "Enc" "TL"]
-                  #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\w+) (\d+) (\d+)\h*$"
-                  [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/attribute :weapon/enc :weapon/tl]
-                  :reference [:weapon/ref "weapon"])))
+  (resource #'ranged-weapons (index-table (ranged-weapons-source db) :row/weapon)))
 
 (defn- weapon-descriptions
   "Some printed paragraphs cover several weapons. The melee sizes apply to both tech levels."
@@ -232,8 +236,8 @@
     (d/q '[:find (distinct ?entry) .
            :in [[?catalog-row ?page ?description]] ?ranges ?damage ?number
            :where
-           [(get ?catalog-row :weapon/ref) ?id]
-           [(dissoc ?catalog-row :weapon/ref) ?row]
+           [(get ?catalog-row :row/weapon) ?id]
+           [(dissoc ?catalog-row :row/weapon) ?row]
            [(get ?row :weapon/range) ?range]
            [(re-matches ?ranges ?range) [_ ?short ?long]]
            [(?number ?short) ?normal]
@@ -250,20 +254,22 @@
            [(assoc ?weapon :db/ident ?id :section/page ?page :weapon/description ?description
                    :range/normal-meters ?normal :range/maximum-meters ?maximum
                    :damage/dice ?dice :weapon/burst? ?enabled) ?entry]]
-         (weapon-descriptions (:table/rows (ranged-weapons db))
+         (weapon-descriptions (:table/rows (ranged-weapons-source db))
                               (:sections/items (equipment-and-vehicles-rules db)))
          #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([*]?)" cell-value)))
+
+(defn- melee-weapons-source [db]
+  (stat-table db :reference ["Weapon" "Damage" "Shock" "Attribute" "Cost" "Enc." "TL"]
+              #"(?m)^(.+?) (\dd\S+) (.+) (Str(?:/Dex)?) (\S+) (\S+) (\S+)\h*$"
+              [:weapon/name :weapon/damage :weapon/shock :weapon/attribute :weapon/cost :weapon/enc :weapon/tl]
+              :reference [:row/weapon "weapon"]))
 
 (defn melee-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [68 68] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :weapon}
   [db]
-  (resource #'melee-weapons
-      (stat-table db :reference ["Weapon" "Damage" "Shock" "Attribute" "Cost" "Enc." "TL"]
-                  #"(?m)^(.+?) (\dd\S+) (.+) (Str(?:/Dex)?) (\S+) (\S+) (\S+)\h*$"
-                  [:weapon/name :weapon/damage :weapon/shock :weapon/attribute :weapon/cost :weapon/enc :weapon/tl]
-                  :reference [:weapon/ref "weapon"])))
+  (resource #'melee-weapons (index-table (melee-weapons-source db) :row/weapon)))
 
 (defn melee-weapon-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -274,8 +280,8 @@
     (d/q '[:find (distinct ?entry) .
            :in [[?catalog-row ?page ?description]] ?pattern
            :where
-           [(get ?catalog-row :weapon/ref) ?id]
-           [(dissoc ?catalog-row :weapon/ref) ?row]
+           [(get ?catalog-row :row/weapon) ?id]
+           [(dissoc ?catalog-row :row/weapon) ?row]
            [(get ?row :weapon/attribute) ?attribute]
            [(get ?row :weapon/shock) ?shock]
            (or-join [?attribute ?options]
@@ -291,20 +297,22 @@
            [(get ?row :weapon/damage) ?dice]
            [(assoc ?weapon :db/ident ?id :section/page ?page :weapon/description ?description
                    :weapon/attributes ?options :damage/dice ?dice) ?entry]]
-         (weapon-descriptions (:table/rows (melee-weapons db))
+         (weapon-descriptions (:table/rows (melee-weapons-source db))
                               (:sections/items (equipment-and-vehicles-rules db)))
          #"(\d+) points?/AC (\d+)")))
+
+(defn- heavy-weapons-source [db]
+  (stat-table db :reference ["Heavy Weapon" "Dmg." "Range" "Cost" "Mag" "Enc." "Attr." "TL"]
+              #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\S+) (\S+) (\d+)\h*$"
+              [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/enc :weapon/attribute :weapon/tl]
+              :reference [:row/weapon "weapon"]))
 
 (defn heavy-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [69 69] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :weapon}
   [db]
-  (resource #'heavy-weapons
-      (stat-table db :reference ["Heavy Weapon" "Dmg." "Range" "Cost" "Mag" "Enc." "Attr." "TL"]
-                  #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\S+) (\S+) (\d+)\h*$"
-                  [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/enc :weapon/attribute :weapon/tl]
-                  :reference [:weapon/ref "weapon"])))
+  (resource #'heavy-weapons (index-table (heavy-weapons-source db) :row/weapon)))
 
 (defn heavy-weapon-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -315,8 +323,8 @@
     (d/q '[:find (distinct ?entry) .
            :in [[?catalog-row ?page ?description]] ?ranges ?damage ?number
            :where
-           [(get ?catalog-row :weapon/ref) ?id]
-           [(dissoc ?catalog-row :weapon/ref) ?row]
+           [(get ?catalog-row :row/weapon) ?id]
+           [(dissoc ?catalog-row :row/weapon) ?row]
            [(get ?row :weapon/range) ?range]
            [(re-matches ?ranges ?range) [_ ?short ?long]]
            [(?number ?short) ?normal]
@@ -327,9 +335,34 @@
            [(assoc ?row :db/ident ?id :section/page ?page :weapon/description ?description
                    :range/normal-meters ?normal :range/maximum-meters ?maximum
                    :damage/dice ?dice :weapon/suppress? ?enabled) ?entry]]
-         (weapon-descriptions (:table/rows (heavy-weapons db))
+         (weapon-descriptions (:table/rows (heavy-weapons-source db))
                               (:sections/items (equipment-and-vehicles-rules db)))
          #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([#]?)" cell-value)))
+
+(defn- general-equipment-source [db]
+  (into #{}
+        (map (fn [[category cost-label notes rows]]
+               (assoc (table :reference [category cost-label "Enc." "TL"] rows)
+                      :table/notes notes)))
+        (d/q '[:find ?category ?cost-label ?notes (distinct ?entry)
+               :in $ ?scope ?tables ?row ?value ?notes-for
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-find ?scope ?text) [_ ?page]]
+               [(?notes-for ?page) ?notes]
+               [(re-seq ?tables ?page) [[_ ?category ?cost-label ?body]]]
+               [(re-seq ?row ?body) [[_ ?name ?price ?weight ?tech]]]
+               [(?value ?price) ?cost]
+               [(?value ?weight) ?enc]
+               [(?value ?tech) ?tl]
+               [(get {"Pharmaceuticals" "pharmaceutical"} ?category "equipment") ?domain]
+               [(com.shc.stars-without-numbers.chapters.shared/label-ident ?domain ?name) ?id]
+               [(hash-map :row/equipment ?id :equipment/category ?category :equipment/name ?name
+                          :equipment/cost ?cost :equipment/enc ?enc :equipment/tl ?tl) ?entry]]
+             db #"(?ms)^70• General Equipment(.*?)^General Equipment •71"
+             #"(?m)^([A-Za-z ]+) (Cost(?:/Dose)?) Enc\. TL\n((?:.+ [\d/]+\n)+)"
+             #"(?m)^(.+) (\S+) (\S+) (\S+)$" cell-value
+             #(mapv prose (re-seq #"(?ms)^(?:Some encumbrance entries.*?hindrance\.|Other entries are marked.*?another Main Action\.)" %)))))
 
 (defn general-equipment
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -338,29 +371,7 @@
    :resource/name "General Equipment"}
   [db]
   (resource #'general-equipment :table/tables
-      (into #{}
-            (map (fn [[category cost-label notes rows]]
-                   (assoc (table :reference [category cost-label "Enc." "TL"] rows)
-                          :table/notes notes)))
-            (d/q '[:find ?category ?cost-label ?notes (distinct ?entry)
-                   :in $ ?scope ?tables ?row ?value ?notes-for
-                   :where
-                   [_ :PDFTextStripper/getText ?text]
-                   [(re-find ?scope ?text) [_ ?page]]
-                   [(?notes-for ?page) ?notes]
-                   [(re-seq ?tables ?page) [[_ ?category ?cost-label ?body]]]
-                   [(re-seq ?row ?body) [[_ ?name ?price ?weight ?tech]]]
-                   [(?value ?price) ?cost]
-                   [(?value ?weight) ?enc]
-                   [(?value ?tech) ?tl]
-                   [(get {"Pharmaceuticals" "pharmaceutical"} ?category "equipment") ?domain]
-                   [(com.shc.stars-without-numbers.chapters.shared/label-ident ?domain ?name) ?id]
-                   [(hash-map :equipment/ref ?id :equipment/category ?category :equipment/name ?name
-                              :equipment/cost ?cost :equipment/enc ?enc :equipment/tl ?tl) ?entry]]
-                 db #"(?ms)^70• General Equipment(.*?)^General Equipment •71"
-                 #"(?m)^([A-Za-z ]+) (Cost(?:/Dose)?) Enc\. TL\n((?:.+ [\d/]+\n)+)"
-                 #"(?m)^(.+) (\S+) (\S+) (\S+)$" cell-value
-                 #(mapv prose (re-seq #"(?ms)^(?:Some encumbrance entries.*?hindrance\.|Other entries are marked.*?another Main Action\.)" %))))))
+    (into #{} (map #(index-table % :row/equipment)) (general-equipment-source db))))
 
 (defn equipment-effects
   "Non-pharmaceutical catalog definitions. Paired tech levels share one printed description.
@@ -376,7 +387,7 @@
            [(get ?table :table/name) ?category]
            [(not= ?category "Pharmaceuticals")]
            [(get ?table :table/rows) [?row ...]]
-           [(get ?row :equipment/ref) ?id]
+           [(get ?row :row/equipment) ?id]
            [(get ?row :equipment/name) ?name]
            [(get ?aliases ?name ?name) ?label]
            ;; Page 76 resumes the scanner after the Local Brands sidebar.
@@ -399,7 +410,7 @@
                   [(clojure.string/starts-with? ?end "amount of audio.")]
                   [(str ?body " " ?end) ?description])
              (and [(not= ?name "Survey scanner")] [(identity ?body) ?description]))
-           [(dissoc ?row :equipment/ref) ?stats]
+           [(dissoc ?row :row/equipment) ?stats]
            [(get ?stats :equipment/tl) ?tl]
            (or-join [?stats ?tl ?separator ?value ?gear]
              (and [(number? ?tl)] [(identity ?stats) ?gear])
@@ -427,7 +438,7 @@
                   [(assoc ?stats :equipment/variants ?variants) ?gear]))
            [(assoc ?gear :db/ident ?id :section/page ?page :equipment/heading ?heading
                    :equipment/description ?description) ?entry]]
-         (:table/tables (general-equipment db)) (:sections/items (equipment-and-vehicles-rules db))
+         (general-equipment-source db) (:sections/items (equipment-and-vehicles-rules db))
          #"([A-Z][a-zA-Z, -]+): (.*?)(?= [A-Z][a-zA-Z, -]+: |\z)"
          {"Ammo, 20 rounds" "Ammunition" "Ammo, missile" "Ammunition, missile"
           "Power cell, type A" "Power cells" "Power cell, type B" "Power cells"
@@ -475,38 +486,44 @@
                   [:vehicle/name :vehicle/cost :vehicle/speed :vehicle/armor :vehicle/hp :vehicle/crew :vehicle/tonnage :vehicle/tl]
                   :reference [:db/ident "vehicle"])))
 
+(defn- drones-source [db]
+  (stat-table db :reference ["Drone Model" "Cost" "Fittings" "AC" "Enc" "HP" "Range" "TL"]
+              #"(?m)^(.+) ([\d,]+) (\d+) (\d+) (\d+) (\d+) (\d+ k?m) (\d+)\h*$"
+              [:drone/model :drone/cost :drone/fittings :drone/ac :drone/enc :drone/hp :drone/range :drone/tl]
+              :reference [:row/drone "drone"]))
+
 (defn drones
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [80 80] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :drone}
   [db]
-  (resource #'drones
-      (stat-table db :reference ["Drone Model" "Cost" "Fittings" "AC" "Enc" "HP" "Range" "TL"]
-                  #"(?m)^(.+) ([\d,]+) (\d+) (\d+) (\d+) (\d+) (\d+ k?m) (\d+)\h*$"
-                  [:drone/model :drone/cost :drone/fittings :drone/ac :drone/enc :drone/hp :drone/range :drone/tl]
-                  :reference [:drone/ref "drone"])))
+  (resource #'drones (index-table (drones-source db) :row/drone)))
+
+(defn- drone-fittings-source [db]
+  (stat-table db :reference ["Drone Fittings" "Cost" "TL"]
+              #"(?m)^(.+) ([\d,]+) (\d+)\h*$"
+              [:drone-fitting/name :drone-fitting/cost :drone-fitting/tl]
+              :reference [:row/drone-fitting "drone-fitting"]))
 
 (defn drone-fittings
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [81 81] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :drone-fitting}
   [db]
-  (resource #'drone-fittings
-      (stat-table db :reference ["Drone Fittings" "Cost" "TL"]
-                  #"(?m)^(.+) ([\d,]+) (\d+)\h*$"
-                  [:drone-fitting/name :drone-fitting/cost :drone-fitting/tl]
-                  :reference [:drone-fitting/ref "drone-fitting"])))
+  (resource #'drone-fittings (index-table (drone-fittings-source db) :row/drone-fitting)))
+
+(defn- cyberware-source [db]
+  (stat-table db :reference ["Cyberware" "Cost" "Strain" "TL"]
+              #"(?m)^(.+?) ([\d,]+) (\S+) (\d+) (.+)\h*$"
+              [:cyberware/name :cyberware/cost :cyberware/strain :cyberware/tl :cyberware/effect]
+              :reference [:row/cyberware "cyberware"]))
 
 (defn cyberware
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [83 83] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :cyberware}
   [db]
-  (resource #'cyberware
-      (stat-table db :reference ["Cyberware" "Cost" "Strain" "TL"]
-                  #"(?m)^(.+?) ([\d,]+) (\S+) (\d+) (.+)\h*$"
-                  [:cyberware/name :cyberware/cost :cyberware/strain :cyberware/tl :cyberware/effect]
-                  :reference [:cyberware/ref "cyberware"])))
+  (resource #'cyberware (index-table (cyberware-source db) :row/cyberware)))
 
 (defn vehicle-combat-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -567,8 +584,7 @@
                   [(identity 2) ?slots] [(identity false) ?single])
              (and [(= ?name "Gravtank")] [(identity 6) ?slots] [(identity true) ?single]))
            [(get ?row :db/ident) ?vehicle]
-           [(dissoc ?row :db/ident) ?source]
-           [(assoc ?source :vehicle/ref ?vehicle :mount/slots ?slots :mount/heavy-slots 2 :mount/skill :skill/shoot
+           [(hash-map :vehicle/ref ?vehicle :mount/slots ?slots :mount/heavy-slots 2 :mount/skill :skill/shoot
                    :mount/single-gunner-for-all? ?single :mount/nose-skill-with-approval :skill/pilot) ?entry]]
          (:table/rows (vehicles db)) (:sections/items (equipment-and-vehicles-rules db)))))
 
@@ -586,10 +602,10 @@
            [(parse-long ?digits) ?n]
            [(get {"m" 1 "km" 1000} ?unit) ?factor]
            [(* ?n ?factor) ?meters]
-           [(get ?row :drone/ref) ?drone]
-           [(dissoc ?row :drone/ref) ?source]
+           [(get ?row :row/drone) ?drone]
+           [(dissoc ?row :row/drone) ?source]
            [(assoc ?source :db/ident ?drone :range/meters ?meters) ?entry]]
-         (:table/rows (drones db)) #"(\d+) (km|m)")))
+         (:table/rows (drones-source db)) #"(\d+) (km|m)")))
 
 (defn drone-combat-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -659,8 +675,8 @@
            [(get ?section :section/paragraphs) ?paragraphs]
            [(clojure.string/join " " ?paragraphs) ?text]
            [(re-seq ?pattern ?text) [[_ ?name ?description]]]
-           [(get ?catalog-row :drone-fitting/ref) ?id]
-           [(dissoc ?catalog-row :drone-fitting/ref) ?row]
+           [(get ?catalog-row :row/drone-fitting) ?id]
+           [(dissoc ?catalog-row :row/drone-fitting) ?row]
            [(get ?row :drone-fitting/name) ?name]
            (or-join [?name ?facts]
              (and [(= ?name "Ammo Unit")]
@@ -702,7 +718,7 @@
                              :mount/requires :drone-fitting/ammo-unit) ?facts]))
            [(merge ?row ?facts) ?fitting]
            [(assoc ?fitting :db/ident ?id :drone-fitting/description ?description) ?entry]]
-         (:table/rows (drone-fittings db)) (:sections/items (equipment-and-vehicles-rules db))
+         (:table/rows (drone-fittings-source db)) (:sections/items (equipment-and-vehicles-rules db))
          #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: | Drone Fittings Cost|\z)")))
 
 (defn- cyberware-profiles [db]
@@ -727,8 +743,8 @@
          ;; Two prose headings differ in number from the catalog on page 83.
          [(get {"Holoskin Emitter" "Holoskin Emitters"
                 "Immunofiltration Systems" "Immunofiltration System"} ?heading ?heading) ?name]
-         [(get ?catalog-row :cyberware/ref) ?id]
-         [(dissoc ?catalog-row :cyberware/ref) ?row]
+         [(get ?catalog-row :row/cyberware) ?id]
+         [(dissoc ?catalog-row :row/cyberware) ?row]
          [(get ?row :cyberware/name) ?name]
          (or-join [?name ?settings]
            (and [(= ?name "Twitchlock Actuators")]
@@ -740,7 +756,7 @@
          [(merge ?row ?settings) ?implant]
          [(assoc ?implant :db/ident ?id :cyberware/heading ?heading
                  :cyberware/description ?description) ?entry]]
-       (:table/rows (cyberware db)) (:sections/items (equipment-and-vehicles-rules db))
+       (:table/rows (cyberware-source db)) (:sections/items (equipment-and-vehicles-rules db))
        #"^Cyberware Cost .*?hyper-precise accuracy "
        #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: |\z)"))
 
@@ -1268,8 +1284,8 @@
            [(re-seq ?pattern ?body) [[_ ?name ?level ?text]]]
            [(get ?table :table/rows) [?row ...]]
            [(get ?row :equipment/name) ?name]
-           [(get ?row :equipment/ref) ?id]
-           [(dissoc ?row :equipment/ref) ?stats]
+           [(get ?row :row/equipment) ?id]
+           [(dissoc ?row :row/equipment) ?stats]
            [(get ?section :section/page) ?page]
            (or-join [?level ?requirements]
              (and [(= ?level "None")] [(hash-map :stim/requires-heal? false) ?requirements])
@@ -1304,7 +1320,7 @@
                              :attack/modifier 2 :strain/per-use 2) ?facts]))
            [(merge ?stats ?requirements ?facts) ?stim]
            [(assoc ?stim :db/ident ?id :section/page ?page :stim/description ?text) ?entry]]
-         (:sections/items (equipment-and-vehicles-rules db)) (:table/tables (general-equipment db))
+         (:sections/items (equipment-and-vehicles-rules db)) (general-equipment-source db)
          #"([A-Z]\w+(?: [A-Z]\w+)*) \((?:Heal-)?(\d+|None)\): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)* \((?:Heal-|None)|\z)")))
 
 (defn equipment-mod-limits
@@ -1343,23 +1359,33 @@
 
   (suppression-rules db)
 
+  (armor-items-source db)
+
   (armor-items db)
 
   (armor-effects db)
 
+  (ranged-weapons-source db)
+
   (ranged-weapons db)
 
-  (weapon-descriptions (:table/rows (ranged-weapons db)) (:sections/items (equipment-and-vehicles-rules db)))
+  (weapon-descriptions (:table/rows (ranged-weapons-source db)) (:sections/items (equipment-and-vehicles-rules db)))
 
   (ranged-weapon-effects db)
+
+  (melee-weapons-source db)
 
   (melee-weapons db)
 
   (melee-weapon-effects db)
 
+  (heavy-weapons-source db)
+
   (heavy-weapons db)
 
   (heavy-weapon-effects db)
+
+  (general-equipment-source db)
 
   (general-equipment db)
 
@@ -1373,9 +1399,15 @@
 
   (vehicles db)
 
+  (drones-source db)
+
   (drones db)
 
+  (drone-fittings-source db)
+
   (drone-fittings db)
+
+  (cyberware-source db)
 
   (cyberware db)
 

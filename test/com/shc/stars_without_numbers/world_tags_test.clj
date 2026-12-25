@@ -17,8 +17,9 @@
         (testing "Each percentile roll resolves to exactly one tag"
           (is (= 100 (count tags) (count (set (map :db/ident tags)))))
           (is (= (set (range 1 101)) (set (map :table/roll index))))
-          (is (= (set (map (juxt :table/roll :world-tag/name :world-tag/ref) index))
-                 (set (map (juxt :table/roll :world-tag/name :db/ident) tags)))))
+          (is (= (set (map :row/world-tag index)) (set (map :db/ident tags))))
+          (is (not-any? :world-tag/name index))
+          (is (not-any? :table/roll tags)))
         (testing "All five suggestion lists on every tag retain their order and punctuation"
           (is (= {2 6, 3 363, 4 120, 5 11}
                  (frequencies (for [tag tags

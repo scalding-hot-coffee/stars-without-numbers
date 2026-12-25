@@ -35,10 +35,11 @@
                   :let [definition (catalog ref)]]
             (is (some? definition) (str ref))
             (is (and (pos-int? count) (keyword? unit)))
-            (when (:damage/dice item)
-              (is (= (:damage/dice item) (:damage/dice definition)) (str ref)))
-            (when (:armor/ac item)
-              (is (= (:armor/ac item) (:armor/ac definition)) (str ref)))
+            (is (not-any? #(contains? item %) [:damage/dice :armor/ac :armor/ac-bonus]))
+            (when-let [[_ dice] (re-find #"\((\d+d\d+(?:\+\d+)?) (?:damage|dmg)\)" (:item/label item))]
+              (is (= dice (:damage/dice definition)) (str ref)))
+            (when-let [[_ score] (re-find #"\(AC (\d+)\)" (:item/label item))]
+              (is (= (parse-long score) (:armor/ac definition)) (str ref)))
             (when tl
               (is (some #{tl} (map :variant/tl (:equipment/variants definition))) (str ref)))))
         (testing "Use the selected TL to read variant stats and leave rope technology open"

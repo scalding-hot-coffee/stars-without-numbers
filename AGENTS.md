@@ -21,6 +21,38 @@
 - Give each table its own parent with `:resource/kind :table`, `:table/name`, ordered `:table/columns` and `:table/rows`. Match the parent's `:table/kind` to the var metadata. Use `:dice` for roll outcomes, `:lookup` for resolving an input and `:reference` for catalogs.
 - Preserve source labels, units, footnotes in `:table/notes` and separate printed headings. Keep normalized identifiers separate from display names. Test header boundaries and actual cell values alongside counts. When an entity query contains tables, declare `:query/embedded-tables` with their kind and preserve the parent context in `query-tables`.
 
+## Extraction must work from the PDF alone
+
+An extractor may read the PDF parse tree and call other extractors on the same snapshot, even when that repeats work. It may join the EDN they return in memory. Every extractor, including intermediate queries, must work before any game resources have been transacted. Execution order must never be a prerequisite.
+
+For example, a focus query can call `(skills db)` and join its returned skill maps using `:in`. Looking up a previously published skill with `[?skill :skill/name ?name]` against the database during extraction would break a first import. Tools that run after publication can query those stored entities directly.
+
+Verify both states on an isolated copy. Extract all results from the PDF alone, publish the game resources into that copy, and rerun every extractor. Compare the complete EDN for each qualified query, including intermediates. Treat any difference as a regression. Never clear a developer's database to perform this check.
+
+## One owner for each fact, across every book
+
+Apply this review to every new subsection, core book, supplement and edition. Carry this section into the project guide when starting another game.
+
+1. Identify the subject of each fact before choosing keys. Ask which definition would change if the book corrected that fact. Search existing queries and all books for that definition, including aliases and earlier names. Give it one stable `:db/ident`. A table can itself define an entity when no separate profile exists.
+2. Keep each source subsection independently queryable. Use compatible shapes for like entities across books. Share an ID when the rules, context and meaning agree. Scope distinct versions by source when they differ. Preserve provenance, printed aliases and source-specific exceptions. Flag ambiguous matches and keep the original wording until resolved.
+3. Point every use at the owner. Catalog rows use `:row/<entity>` for the reference. Dice rows also carry `:table/roll`. The parent owns the die, columns, headings and shared context. The profile owns its name, summaries, full description, stats and grants. Leave roll numbers on rows. A rule, package, holding or choice uses a relationship key appropriate to that use.
+4. Preserve what the relationship contributes. A package selects quantity and variant. A skill award specifies a level or choice. A supplement can override a cost for one situation. Keep each such fact where it applies. Preserve order, repeats and differing printed labels. Never infer a fixed target for an open choice.
+5. Keep the complete printed inputs available to the extraction queries. Share a private source query when a table and its definitions need the same text. Publish each reusable fact once. A consumer should be able to follow refs in Datalog without parsing an ID, matching a display name or calling a lookup helper.
+
+For example, a printed row might start as `{:table/roll 1 :background/name "Barbarian" :background/description "..."}`. After resolving the profile, the two records have different jobs.
+
+```clojure
+{:table/roll 1 :row/background :background/barbarian}
+{:db/ident :background/barbarian :background/name "Barbarian"
+ :background/summary "..." :background/description "..."}
+```
+
+Before finishing a book, check the full set of results together.
+
+- Compare every reference-bearing record with its target for copied facts. Also scan for unlinked names and facts repeated under other keys. Common values alone do not prove duplication. Review ownership and scope.
+- Check for multiple definitions, missing targets, self-links, silently collapsed rows and ambiguous aliases. Reconstruct printed rolls, labels, quantities and ordered selections through the links. Test both a repeated result and a source-specific exception.
+- Register reference attributes in the project's transaction schema. Where publication exists, reopen the database and test a real join from the consuming row through to the rule or stat. Verify a repeated import preserves identities and counts. Test cross-book links whenever a supplement reuses a definition.
+
 ## Dice tables
 
 - A single table returns a map with `:table/die` (a string such as `"2d6"`) and `:table/rows` (a set of maps). Keep `:table/die` only on the parent, including nested tables. Each row carries an integer `:table/roll` and its result fields.
@@ -99,9 +131,9 @@ Adventurer. Only the chosen two contribute abilities.
 
 ### Linking printed rows to definitions
 
-- Keep the source table and its detailed profiles discoverable separately. For example, a page 9 row retains its name and short description and adds `:background/ref :background/worker`. The profile carries `:db/ident :background/worker` and the full text. A name match across unrelated domains proves nothing.
-- A skill roll used to contain only `:skill/name "Pilot"` and `:table/action :training/pilot-0`. Add `:skill/ref :skill/pilot` when the row identifies one skill. The action defines the starting level. Keep choices and upgrades open until the character is known.
-- For a stat table with a unique first column, use the shared `:reference [attribute domain]` option. Strip the incoming link when constructing the definition. Test each row against its own definition, including all original fields. Register links in `resources/reference-attributes` and test real joins in a reopened edition.
+- Keep the source table and its detailed profiles discoverable separately. A page 9 row contains only `:table/roll` and `:row/background`. The referenced profile owns its name, short summary and full description. Keep row-specific facts such as quick skill order on the applicable row. A name match across unrelated domains proves nothing.
+- A skill roll used to contain only `:skill/name "Pilot"` and `:table/action :training/pilot-0`. Add `:row/skill :skill/pilot` when the row identifies one skill. The action defines the starting level. Keep choices and upgrades open until the character is known.
+- For a stat table with a unique first column, use the shared `:reference [attribute domain]` option. Strip the incoming link when constructing the definition. Use `index-table` for a pure catalog or roll index. Test that every printed field is recoverable through its link. Register links in `resources/reference-attributes` and test real joins in a reopened edition.
 - Preserve quantity, units, selected technology and printed order on package entries. Use the catalog for damage, capacity and variant stats. Give numeric variant fields their own keys when printed columns contain mixed types such as "0/4". Check that a package can join directly on the numeric level.
 - Model choices as grants on the owner. Adventurer has one ability with a pick count and refs to the options. Only the selected options confer their abilities. Keep a printed total separate from the base value used with additive grants.
 
@@ -166,7 +198,7 @@ The following join runs over returned EDN with the REPL's `db` value. Keep it co
          '[datalevin.core :as d])
 (def training (ch/training-actions db))
 (def growth (ch/attribute-growth-rules db))
-(def rolls (for [bg (:collection/items (ch/background-details db))
+(def rolls (for [bg (:collection/items (ch/backgrounds db))
                  table [(:background/growth bg) (:background/learning bg)]
                  row (:table/rows table)]
              row))

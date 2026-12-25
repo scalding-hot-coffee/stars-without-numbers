@@ -1,7 +1,7 @@
 (ns com.shc.stars-without-numbers.chapters.factions
   (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource prose table label-ident cell-value running-head chapter-rules
+             :refer [resource index-table prose table label-ident cell-value running-head chapter-rules
                      stat-table]]))
 
 ;;; Factions
@@ -32,33 +32,35 @@
                   #"(?m)^(\d+) (\S+) (\d+)\h*$"
                   [:faction/rating :faction/xp-cost :faction/hit-point-value])))
 
+(defn- faction-assets-source [db]
+  (table :reference ["Asset" "HP" "Cost" "TL" "Type" "Attack" "Counter" "Note"]
+    (d/q '[:find (distinct ?entry) .
+           :in $ ?group ?row ?value
+           :where
+           [_ :PDFTextStripper/getText ?text]
+           [(re-seq ?group ?text) [[_ ?category ?level ?body]]]
+           [(parse-long ?level) ?rating]
+           [(re-seq ?row ?body) [[_ ?name ?health ?price ?tech ?type ?attack ?counter ?note]]]
+           [(?value ?health) ?hp]
+           [(?value ?price) ?cost]
+           [(parse-long ?tech) ?tl]
+           [(clojure.string/trim ?note) ?code]
+           [(str ?category " " ?name) ?label]
+           [(com.shc.stars-without-numbers.chapters.shared/label-ident "asset" ?label) ?ident]
+           [(hash-map :row/asset ?ident :asset/category ?category :asset/rating ?rating :asset/name ?name
+                      :asset/hp ?hp :asset/cost ?cost :asset/tl ?tl :asset/type ?type
+                      :asset/attack ?attack :asset/counter ?counter :asset/note ?code) ?entry]]
+         db #"(?m)^(Cunning|Force|Wealth) (\d)\n((?:.+ [\d*-]+ [\d*]+ \d .+\n)+)"
+         #"(?m)^(.+?) ([\d*-]+) ([\d*]+) (\d) (Special Forces|Logistics Facility|Special|Facility|Starship|Spaceship|Military Unit|Tactic|Vehicle|Extended Theater) (.+?) (None|Special|\dd\d+(?:[+-]\d)?(?: damage\.?)?(?: \*)?)([ ASP,-]*)$"
+         cell-value)))
+
 (defn faction-assets
   "All three asset categories. Keep unpriced and exceptional assets."
   {:query/book :stars-without-number :query/chapter :factions
    :query/pages [219 223] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :asset}
   [db]
-  (resource #'faction-assets
-      (table :reference ["Asset" "HP" "Cost" "TL" "Type" "Attack" "Counter" "Note"]
-        (d/q '[:find (distinct ?entry) .
-               :in $ ?group ?row ?value
-               :where
-               [_ :PDFTextStripper/getText ?text]
-               [(re-seq ?group ?text) [[_ ?category ?level ?body]]]
-               [(parse-long ?level) ?rating]
-               [(re-seq ?row ?body) [[_ ?name ?health ?price ?tech ?type ?attack ?counter ?note]]]
-               [(?value ?health) ?hp]
-               [(?value ?price) ?cost]
-               [(parse-long ?tech) ?tl]
-               [(clojure.string/trim ?note) ?code]
-               [(str ?category " " ?name) ?label]
-               [(com.shc.stars-without-numbers.chapters.shared/label-ident "asset" ?label) ?ident]
-               [(hash-map :asset/ref ?ident :asset/category ?category :asset/rating ?rating :asset/name ?name
-                          :asset/hp ?hp :asset/cost ?cost :asset/tl ?tl :asset/type ?type
-                          :asset/attack ?attack :asset/counter ?counter :asset/note ?code) ?entry]]
-             db #"(?m)^(Cunning|Force|Wealth) (\d)\n((?:.+ [\d*-]+ [\d*]+ \d .+\n)+)"
-             #"(?m)^(.+?) ([\d*-]+) ([\d*]+) (\d) (Special Forces|Logistics Facility|Special|Facility|Starship|Spaceship|Military Unit|Tactic|Vehicle|Extended Theater) (.+?) (None|Special|\dd\d+(?:[+-]\d)?(?: damage\.?)?(?: \*)?)([ ASP,-]*)$"
-             cell-value))))
+  (resource #'faction-assets (index-table (faction-assets-source db) :row/asset)))
 
 (defn asset-combat
   {:query/book :stars-without-number :query/chapter :factions
@@ -91,12 +93,12 @@
              (and [(= ?counter "Special")] [(hash-map :asset/can-counter? true :counter/special? true) ?response])
              (and [(re-find ?damage ?counter) [_ ?dice]]
                   [(hash-map :asset/can-counter? true :counter/dice ?dice) ?response]))
-           [(get ?row :asset/ref) ?ident]
-           [(dissoc ?row :asset/ref) ?base]
+           [(get ?row :row/asset) ?ident]
+           [(dissoc ?row :row/asset) ?base]
            [(merge ?base ?offense ?response) ?asset]
            [(assoc ?asset :db/ident ?ident :asset/special-action? ?action :asset/permission-required? ?permission
                    :asset/special-feature-or-cost? ?special) ?entry]]
-         (:table/rows (faction-assets db))
+         (:table/rows (faction-assets-source db))
          #"(?i)(\w+) vs\.? (\w+),? (\d+d\d+(?:[+-]\d+)?|special)(?: damage)?(?: \*)?"
          #"^(\d+d\d+(?:[+-]\d+)?)" label-ident)))
 
@@ -190,7 +192,7 @@
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "faction-tag" ?tags) ?tag]
              [(hash-map :db/ident ?id :faction/tag ?tag :faction/name ?name :faction/description ?description
                         :faction/force ?force :faction/cunning ?cunning :faction/wealth ?wealth
-                        :faction/hit-points ?health :faction/assets ?assets :faction/tags ?tags) ?entry]]
+                        :faction/hit-points ?health :faction/assets ?assets) ?entry]]
            db #"(?ms)^Example Factions\n(.*?)^228•"
            #"(?ms)^([A-Z][A-Za-z ]+)\n(.*?)^Attributes: Force (\d+), Cunning (\d+), Wealth (\d+)\nHit Points: (\d+)\nAssets: (.*?)^Tags: ([^\n]+)" prose)))
 
@@ -304,10 +306,8 @@
              (and [(= ?name "Treachery")]
                   [(hash-map :attack/lose-attacker? true :attack/gain-credits 5
                              :attack/capture-target? true :attack/ignore-rating-requirement? true) ?facts]))
-           [(merge ?row ?facts) ?asset]
            [(get ?row :db/ident) ?id]
-           [(dissoc ?asset :db/ident) ?details]
-           [(assoc ?details :asset/ref ?id :asset/heading ?heading :asset/description ?description) ?entry]]
+           [(assoc ?facts :asset/ref ?id :asset/heading ?heading :asset/description ?description) ?entry]]
          (:collection/items (asset-combat db)) (:sections/items (factions-rules db))
          #"([A-Z][a-z]+(?: [A-Z][a-z]+)*) ?: (.*?)(?= [A-Z][a-z]+(?: [A-Z][a-z]+)* ?: |\z)")))
 
@@ -355,13 +355,10 @@
   [db]
   (resource #'example-faction-assets :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?example ...] [?asset ...] [?tag ...] ?split ?line
+           :in [?example ...] [?asset ...] ?split ?line
            :where
            [(get ?example :db/ident) ?owner]
-           [(get ?example :faction/name) ?faction]
-           [(get ?example :faction/tags) ?tag-name]
-           [(get ?tag :faction-tag/name) ?tag-name]
-           [(get ?tag :db/ident) ?tag-id]
+           [(get ?example :faction/tag) ?tag-id]
            [(get ?example :faction/assets) ?raw]
            [(clojure.string/split ?raw ?split) [?label ...]]
            [(re-matches ?line ?label) [_ ?name ?printed ?n]]
@@ -373,11 +370,11 @@
            [(get ?asset :db/ident) ?id]
            [(get ?asset :asset/requires-tag ?tag-id) ?required]
            [(= ?tag-id ?required)]
-           [(hash-map :holding/faction ?owner :faction/name ?faction :holding/tag ?tag-id :holding/label ?label
+           [(hash-map :holding/faction ?owner :holding/label ?label
                       :holding/asset ?id) ?entry]]
          (:collection/items (example-factions db))
          (concat (:collection/items (asset-combat db)) (:collection/items (faction-tag-assets db)))
-         (:collection/items (faction-tags db)) #", | and " #"(.+?)/\s*(\w+) (\d+)")))
+         #", | and " #"(.+?)/\s*(\w+) (\d+)")))
 
 (comment
   ;; Load this file, then evaluate the do form once in this namespace.
@@ -388,6 +385,8 @@
   (factions-rules db)
 
   (faction-ratings db)
+
+  (faction-assets-source db)
 
   (faction-assets db)
 

@@ -17,15 +17,15 @@
             by-id (into {} (map (juxt :db/ident identity)) (concat armor catalog))]
         (testing "Every printed row links to one complete definition without a self-reference"
           (doseq [[rows definitions ref n]
-                  [[(:table/rows (gear/armor-items snapshot)) armor :armor/ref 18]
+                  [[(:table/rows (gear/armor-items snapshot)) armor :row/armor 18]
                    [(mapcat :table/rows (:table/tables (gear/general-equipment snapshot)))
-                    catalog :equipment/ref 61]]]
+                    catalog :row/equipment 61]]]
             (is (= n (count rows) (count definitions) (count (set (map :db/ident definitions)))))
             (is (= (set (map ref rows)) (set (map :db/ident definitions))))
             (is (not-any? ref definitions))
-            (doseq [row rows
-                    :let [printed (dissoc row ref)]]
-              (is (= printed (select-keys (by-id (ref row)) (keys printed)))))))
+            (is (every? #(= #{ref} (set (keys %))) rows))
+            (doseq [item definitions]
+              (is (some? (or (:armor/cost item) (:equipment/cost item)))))))
         (testing "Descriptions belong to their own headings across columns, sidebars and page breaks"
           (doseq [[rows description] [[armor :armor/description] [equipment :equipment/description]
                                       [stims :stim/description]]]
@@ -46,7 +46,7 @@
                 description (comp :weapon/description by-weapon)]
             (is (= 42 (count weapons) (count by-weapon)))
             (is (every? #(and (<= 66 (:section/page %) 69) (not (str/blank? (:weapon/description %)))) weapons))
-            (is (not-any? :weapon/ref weapons))
+            (is (not-any? :row/weapon weapons))
             (is (str/starts-with? (description :weapon/combat-rifle) "Combat rifles "))
             (is (= (description :weapon/laser-pistol) (description :weapon/laser-rifle)))
             (is (= (description :weapon/small-primitive-weapon) (description :weapon/small-advanced-weapon)))

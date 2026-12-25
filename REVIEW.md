@@ -38,7 +38,7 @@ Proposed conventions for either design
 ### Audit the role of `training-actions`
 
 - [x] Compare the 50 current definitions (24 starting skills, 22 skill gains, 3 attribute increases, 1 upgrade) with a model that shares action definitions and puts parameters on each outcome. Decide which outcomes warrant independent identities. Keep the ID question above open.
-- [x] Trace `background-details`, `background-skills-table`, `psychic-skill-table` and `bonus-skill-table`. Evaluate direct refs to canonical skills for all 19 named bonus rows and six psychic rows. Preserve the distinction between starting at a fixed level, gaining a skill and upgrading an eligible skill on roll 20.
+- [x] Trace `backgrounds`, `background-skills-table`, `psychic-skill-table` and `bonus-skill-table`. Evaluate direct refs to canonical skills for all 19 named bonus rows and six psychic rows. Preserve the distinction between starting at a fixed level, gaining a skill and upgrading an eligible skill on roll 20.
 - [x] Compare action parameters and reuse, and test the retained design against choices, growth, quick actions, replacement, exclusion and the free skill. Verify named skill joins and order after reopening.
 
 All 50 definitions have distinct parameters after removing labels and IDs.
@@ -46,15 +46,18 @@ The 306 table entries, 20 free skills and 120 ordered quick entries reuse
 41 outcomes more than once. Four generic action types would still require
 the parameters at those 446 sites, plus a way to identify Any Skill in
 the replacement and exclusion rules. Retain shared definitions for now.
-The numeric ID convention remains open. A direct `:skill/ref` works for
+The numeric ID convention remains open. A direct `:row/skill` works for
 named rows. The upgrade on 20 has no predetermined skill. The Psychic
 table follows `:psychic/selection` to the class grant.
 
 ### Background lookup
 
-- [x] Keep the page 9 d20 table and profiles separate. Both tables use `:background/ref`. All 20 rolls resolve to a single profile, preserving the blurb and full description. Replaced the untagged `backgrounds` convenience join with a published-database example in the chapter.
+- [x] Keep the page 9 d20 table and profiles separate. Both tables use `:row/background`. All 20 rolls resolve to a single profile, preserving the blurb and full description. The `backgrounds` query returns the profiles. Each d20 row contains only the roll and reference.
 
 ### Related chapters
 
 - [x] Check printed rows against the corresponding weapon, armor, general equipment, drone, cyberware, ship component, hull, faction asset and opponent definitions. Keep raw columns and link each row to the right definition. Vehicle mount rules point to the catalog vehicle.
 - [x] Check the 194 results for undeclared keyword links and missing targets. Verify that the combined database refresh retains the PDF and that a separately published edition reopens.
+
+- [x] Replace copied catalog stats with typed row references. Keep package quantities and variant selections, faction holdings, vehicle mounts and special attack rules with their respective relationships.
+- [x] Move short skill descriptions to the skill definitions. Keep world tag and crisis rolls on the index. Check all 84 ordered focus choices against their printed labels and linked definitions.

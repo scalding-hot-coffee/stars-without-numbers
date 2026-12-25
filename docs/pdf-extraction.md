@@ -167,7 +167,10 @@ vectors retain their ordinary representations. The identity of a weapon
 lives on its effect record. Faction asset identities include category.
 Both directions of the Eugenics Cult tag and asset link are supported.
 
-The page 27 quick-focus choices keep every label and position. Two editorial
+The page 27 quick-focus tables preserve 84 positions across 48 rows.
+Each ordered `:row/focus-choices` slot has a `:focus-choice/ref` to one of
+30 printed choices. Follow `:focus-choice/focus` and, where present,
+`:focus-choice/skill`. The parent table carries the class ref and style. Two editorial
 aliases map Close Combat to Close Combatant and Entertain to Perform. The
 example holdings retain Forces as printed while matching Force. Review these
 mappings when changing editions. The two outcomes for roll 16 on the drill
@@ -313,11 +316,11 @@ introduction on page 16. Other names come from printed labels, section
 headings or chapter titles in this edition.
 
 - Read a single table through `:table/rows`. For example,
-  `(:table/rows (ch/armor-items snapshot))` gives the armor records.
+  `(:table/rows (ch/armor-items snapshot))` gives rows with `:row/armor` references to the records in `armor-effects`.
   Every parent has `:resource/kind :table`, a `:table/kind` of `:lookup`,
   `:reference` or `:dice`, a display name in `:table/name` and ordered
   header labels in `:table/columns`. Some labels include units. The stat
-  queries also expose `:table/fields` for the extracted fields. An unlabeled
+  queries also expose `:table/fields` for the printed fields on the linked definition. An unlabeled
   field can exist in the data, as with the cyberware effect.
 - `:table/notes` holds extracted footnotes and selected explanations
   of units or symbols. Some labels come from edition-specific match
@@ -335,7 +338,7 @@ headings or chapter titles in this edition.
 - For `skills` and `psychic-skills`, the former heading keys
   `:character-creation/skill-list` and `:character-creation/psychic-skills`
   are now values of `:resource/key`. Both store their skill maps in
-  `:collection/items` with `:db/ident`, `:skill/name` and `:skill/description`.
+  `:collection/items` with `:db/ident`, `:skill/name`, `:skill/summary` and `:skill/description`.
 - A dice table has a `:table/die` string and a `:table/rows` set. For example,
   `(:table/rows (ch/background-table snapshot))` returns the twenty backgrounds.
   Read `:table/die` from the parent only. Each row carries an integer
@@ -355,8 +358,26 @@ rulebook directory containing `db/` to run against an existing copy.
 
 ## Following catalog links
 
-Use `:background/ref` from either background table to reach the full profile.
-The d20 blurb stays on the row. Quick skills include the free skill once.
+Reference tables such as `ranged-weapons` retain the printed headings and
+notes. The weapon owns its stats. A Soldier package and a ranged weapon
+row both lead to the same Combat Rifle.
+
+```clojure
+(d/q '[:find ?name ?damage ?capacity
+       :where
+       [?row :row/weapon ?weapon]
+       [?weapon :weapon/name ?name]
+       [?weapon :damage/dice ?damage]
+       [?weapon :magazine/rounds ?capacity]] game)
+```
+
+For a percentile tag or ship crisis, join `:row/world-tag` or `:row/crisis`
+to its definition and read `:table/roll` from the originating row.
+Vehicle mounts use `:vehicle/ref`. Special attacks use `:asset/ref`.
+Follow `:holding/faction` to the owner's name and tag.
+
+Use `:row/background` from either background table to reach the full profile.
+Each d20 row contains only its roll and reference. The `backgrounds` profile holds the page 9 blurb in `:background/summary` and the full text in `:background/description`. Quick skills include the free skill once.
 Four profiles list skills in a different order from the quick table, so each
 keeps its own positions. In the published database, this query returns
 Worker's Connect, Exert and Work in printed order.
@@ -374,7 +395,7 @@ Worker's Connect, Exert and Work in printed order.
          [?skill :skill/name ?name]] game))
 ```
 
-Named bonus and psychic rows link directly to a skill via `:skill/ref`.
+Named bonus and psychic rows link directly to a skill via `:row/skill`.
 Follow `:table/action` for the effect. Bonus roll 20 leaves the target open.
 The Psychic table references its class grant through `:psychic/selection`.
 
@@ -409,7 +430,7 @@ This example follows a Growth result to its eligible attributes and cap.
          '[datalevin.core :as d])
 (def training (ch/training-actions snapshot))
 (def growth (ch/attribute-growth-rules snapshot))
-(def rolls (for [bg (:collection/items (ch/background-details snapshot))
+(def rolls (for [bg (:collection/items (ch/backgrounds snapshot))
                  table [(:background/growth bg) (:background/learning bg)]
                  row (:table/rows table)]
              row))

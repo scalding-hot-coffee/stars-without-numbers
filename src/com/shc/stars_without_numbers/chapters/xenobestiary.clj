@@ -1,7 +1,7 @@
 (ns com.shc.stars-without-numbers.chapters.xenobestiary
   (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource prose dice-table running-head chapter-rules stat-table
+             :refer [resource index-table prose dice-table running-head chapter-rules stat-table
                      roll-table column-rolls]]))
 
 ;;; Xenobestiary
@@ -51,9 +51,17 @@
            [(parse-long ?modifier) ?bonus]
            [(parse-long ?times) ?n]
            [(hash-map :attack/bonus ?bonus :attack/count ?n) ?facts]))
-    [(get ?row :npc/combat) ?id]
-    [(merge (dissoc ?row :npc/combat) ?facts) ?actor]
+    [(get ?row :row/npc) ?id]
+    [(merge (dissoc ?row :row/npc) ?facts) ?actor]
     [(assoc ?actor :db/ident ?id :save/target ?target :movement/meters ?speed) ?entry]])
+
+(defn- npcs-source [db]
+  (set (for [title ["General NPC Type" "Specific Examples"]]
+         (stat-table db :reference [title "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
+                    #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
+                    [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
+                    :reference [:row/npc "human-combat"]
+                    :stop (when (= title "General NPC Type") "Specific Examples HD AC ")))))
 
 (defn npcs
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -62,12 +70,7 @@
    :resource/name "Humanity"}
   [db]
   (resource #'npcs :table/tables
-      (set (for [title ["General NPC Type" "Specific Examples"]]
-             (stat-table db :reference [title "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
-                        #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
-                        [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
-                        :reference [:npc/combat "human-combat"]
-                        :stop (when (= title "General NPC Type") "Specific Examples HD AC "))))))
+    (into #{} (map #(index-table % :row/npc)) (npcs-source db))))
 
 (defn human-combat
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -75,7 +78,7 @@
    :resource/kind :collection :resource/entity :npc :resource/name "Humanity"}
   [db]
   (resource #'human-combat :collection/items
-    (d/q npc-combat-query (mapcat :table/rows (:table/tables (npcs db)))
+    (d/q npc-combat-query (mapcat :table/rows (npcs-source db))
          #"(\d+)\+" #"(\d+)m" #"\+(\d+) x (\d+)")))
 
 (defn expert-system-levels
@@ -88,16 +91,18 @@
                   #"(?m)^(\d+) (\S+) (\S+) (\S+) (.+) (\S+)\h*$"
                   [:expert-system/level :expert-system/hd :expert-system/attack :expert-system/skill :expert-system/save :expert-system/cost])))
 
+(defn- robots-source [db]
+  (stat-table db :reference ["Robot Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves" "Cost"]
+              #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+) ([\d,]+)\h*$"
+              [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves :npc/cost]
+              :reference [:row/npc "robot-combat"]))
+
 (defn robots
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [197 197] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :npc}
   [db]
-  (resource #'robots
-      (stat-table db :reference ["Robot Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves" "Cost"]
-                  #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+) ([\d,]+)\h*$"
-                  [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves :npc/cost]
-                  :reference [:npc/combat "robot-combat"])))
+  (resource #'robots (index-table (robots-source db) :row/npc)))
 
 (defn robot-combat
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -105,19 +110,21 @@
    :resource/kind :collection :resource/entity :npc :resource/name "Robot Type"}
   [db]
   (resource #'robot-combat :collection/items
-    (d/q npc-combat-query (:table/rows (robots db))
+    (d/q npc-combat-query (:table/rows (robots-source db))
          #"(\d+)\+" #"(\d+)m" #"\+(\d+) x (\d+)")))
+
+(defn- beasts-source [db]
+  (stat-table db :reference ["Beast Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
+              #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
+              [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
+              :reference [:row/npc "beast-combat"]))
 
 (defn beasts
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [200 200] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :npc}
   [db]
-  (resource #'beasts
-      (stat-table db :reference ["Beast Type" "HD" "AC" "Atk." "Dmg." "Move" "ML" "Skills" "Saves"]
-                  #"(?m)^(.+?) (\d+(?: HP)?) (\d+(?: \(\w+\))?) (\+\d+(?: x \d+)?|N/A) (.+) (\d+m) (\d+) (\+\d+) (\d+\+)\h*$"
-                  [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
-                  :reference [:npc/combat "beast-combat"])))
+  (resource #'beasts (index-table (beasts-source db) :row/npc)))
 
 (defn beast-combat
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -125,7 +132,7 @@
    :resource/kind :collection :resource/entity :npc :resource/name "Beast Type"}
   [db]
   (resource #'beast-combat :collection/items
-    (d/q npc-combat-query (:table/rows (beasts db))
+    (d/q npc-combat-query (:table/rows (beasts-source db))
          #"(\d+)\+" #"(\d+)m" #"\+(\d+) x (\d+)")))
 
 (defn creature-tables
@@ -328,15 +335,21 @@
 
   (reaction-table db)
 
+  (npcs-source db)
+
   (npcs db)
 
   (human-combat db)
 
   (expert-system-levels db)
 
+  (robots-source db)
+
   (robots db)
 
   (robot-combat db)
+
+  (beasts-source db)
 
   (beasts db)
 

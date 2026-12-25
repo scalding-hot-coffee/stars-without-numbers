@@ -198,7 +198,7 @@
 (def background-table #'character/background-table)
 (def attribute-growth-rules #'character/attribute-growth-rules)
 (def quick-skill-actions #'character/quick-skill-actions)
-(def background-details #'character/background-details)
+(def backgrounds #'character/backgrounds)
 (def classes #'character/classes)
 (def foci #'character/foci)
 (def class-abilities #'character/class-abilities)
@@ -436,7 +436,7 @@
 
   (character-creation-steps db)
 
-  (query-tables 'background-details (background-details db))
+  (query-tables 'backgrounds (backgrounds db))
   (query-tables 'conflict-table (conflict-table db))
 
   (tables db)

@@ -52,6 +52,17 @@
   ([query field items]
    (resource query {field items})))
 
+(defn index-table
+  "Keep the printed headings and the outcome of each row. Its target owns the stat block."
+  [table ref]
+  (let [rows (:table/rows table)
+        fields [ref :table/roll :table/action :table/result]
+        index (into #{} (map #(select-keys % fields)) rows)]
+    (when-not (and (= (count rows) (count index))
+                   (every? #(or (ref %) (:table/action %)) index))
+      (throw (ex-info "Missing or ambiguous catalog reference" {:table (:table/name table) :ref ref})))
+    (assoc table :table/rows index)))
+
 (defn paragraphs [s]
   ;; PDFTextStripper leaves a space at most soft wraps. A bare newline
   ;; starts a paragraph. Keep the hyphen in e.g. "level-0".
@@ -302,13 +313,16 @@
   (resource (requiring-resolve 'com.shc.stars-without-numbers.chapters.character-creation/skills)
             :collection/items #{})
 
+  (index-table (dice-table "Tag" ["d100" #{{:table/roll 1 :row/world-tag :world-tag/abandoned-colony}}])
+               :row/world-tag)
+
   (paragraphs "First para-\ngraph.\nSecond paragraph.")
 
   (prose "A wrapped \nline.\nAnother paragraph.")
 
   (table :lookup ["Score" "Modifier"] #{{:attribute/score 10 :attribute/modifier 0}})
 
-  (dice-table "Background" ["d20" #{{:table/roll 1 :background/name "Barbarian"}}])
+  (dice-table "Background" ["d20" #{{:table/roll 1 :row/background :background/barbarian}}])
 
   (label-ident "skill" "Shoot")
 

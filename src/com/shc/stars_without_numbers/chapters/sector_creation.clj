@@ -2,7 +2,7 @@
   (:require [clojure.string :as str]
             [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource prose dice-table running-head chapter-rules
+             :refer [resource index-table prose dice-table running-head chapter-rules
                      column-rolls linked-rolls]]))
 
 ;;; Sector Creation
@@ -77,28 +77,30 @@
     (when-not rule (throw (ex-info "Missing Assigning World Tags" {:page 132})))
     (resource #'world-tag-rules rule)))
 
+(defn- world-tag-index-source [db]
+  (dice-table "Tag"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?rows]]
+                 [(re-seq ?row ?rows) [?line ...]]
+                 [(rest ?line) ?cells]
+                 [(partition 2 ?cells) [[?number ?name]]]
+                 [(parse-long ?number) ?face]
+                 [(get {0 100} ?face ?face) ?roll]
+                 [(com.shc.stars-without-numbers.chapters.shared/label-ident "world-tag" ?name) ?id]
+                 [(hash-map :table/roll ?roll :world-tag/name ?name :row/world-tag ?id) ?entry]]
+               db #"(?ms)^(d100) Tag d100 Tag d100 Tag d100 Tag\n(.*?)^Assigning World Tags"
+               #"(?m)^(\d+) (.+?) (2[6-9]|[34]\d|50) (.+?) (5[1-9]|6\d|7[0-5]) (.+?) (\d+) (.+)$")))
+
 (defn world-tag-index
   "Read down the four d100 columns. Area 51 contains a number and 00 means 100."
   {:query/book :stars-without-number :query/chapter :sector-creation
    :query/pages [132 132] :query/kind :table
    :resource/kind :table :table/kind :dice :resource/entity :world-tag}
   [db]
-  (resource #'world-tag-index
-      (dice-table "Tag"
-              (d/q '[:find [?die (distinct ?entry)]
-                     :in $ ?table ?row
-                     :where
-                     [_ :PDFTextStripper/getText ?text]
-                     [(re-find ?table ?text) [_ ?die ?rows]]
-                     [(re-seq ?row ?rows) [?line ...]]
-                     [(rest ?line) ?cells]
-                     [(partition 2 ?cells) [[?number ?name]]]
-                     [(parse-long ?number) ?face]
-                     [(get {0 100} ?face ?face) ?roll]
-                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "world-tag" ?name) ?id]
-                     [(hash-map :table/roll ?roll :world-tag/name ?name :world-tag/ref ?id) ?entry]]
-                   db #"(?ms)^(d100) Tag d100 Tag d100 Tag d100 Tag\n(.*?)^Assigning World Tags"
-                   #"(?m)^(\d+) (.+?) (2[6-9]|[34]\d|50) (.+?) (5[1-9]|6\d|7[0-5]) (.+?) (\d+) (.+)$"))))
+  (resource #'world-tag-index (index-table (world-tag-index-source db) :row/world-tag)))
 
 (defn world-tags
   "Join the headings to the percentile index. Keep the five printed prompts
@@ -109,7 +111,7 @@
    :resource/name "World Tags"}
   [db]
   (resource #'world-tags :collection/items
-      (let [index (:table/rows (world-tag-index db))
+      (let [index (:table/rows (world-tag-index-source db))
             titles (str/join "|" (map #(java.util.regex.Pattern/quote (:world-tag/name %)) index))]
         (d/q '[:find (distinct ?entry) .
                :in $ [?tag ...] ?scope ?headers ?pattern ?clean ?boundary
@@ -140,9 +142,8 @@
                     [(hash-map :suggestion/category ?category :suggestion/order ?order
                                :suggestion/text ?option) ?suggestion]]
                    ?prompts ?boundary) ?suggestions]
-               [(get ?tag :world-tag/ref) ?id]
-               [(get ?tag :table/roll) ?roll]
-               [(assoc ?prompts :db/ident ?id :table/roll ?roll :world-tag/name ?name
+               [(get ?tag :row/world-tag) ?id]
+               [(assoc ?prompts :db/ident ?id :world-tag/name ?name
                        :world-tag/description ?description :world-tag/suggestions ?suggestions) ?entry]]
              db index #"(?ms)^World Tags •133\h*\n(.*?)^160•" running-head
              (re-pattern (str "(?ms)^(" titles ")\\h*\\n(.*?)^E (.*?)^F (.*?)^C (.*?)^T (.*?)^P (.*?)(?=^(?:" titles ")\\h*$|\\z)"))
@@ -231,6 +232,8 @@
   (star-placement-rules db)
 
   (world-tag-rules db)
+
+  (world-tag-index-source db)
 
   (world-tag-index db)
 

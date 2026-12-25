@@ -8,7 +8,7 @@ records and selected source passages, not a line-by-line rules verification.
 
 ## Implemented changes
 
-The revised edition has 194 published queries, two intermediate queries and 1,201 named entities.
+The revised edition has 194 published queries, two intermediate queries and 1,231 named entities.
 The tables below preserve the original findings and acceptance cases.
 
 | Area | Result |
@@ -45,7 +45,7 @@ The EDN retains the same IDs.
 
 | Query | Page | Attribute | Values | Target |
 | --- | ---: | --- | ---: | --- |
-| `ship-crisis-effects` | 118 | `:crisis/ref` | 10 | The corresponding crisis in `ship-crises` |
+| `ship-crises` | 118 | `:row/crisis` | 10 | Full definition in `ship-crisis-effects` |
 | `ship-crisis-effects` | 118 | `:crisis/save` | 1 | Physical save for VIP Imperiled |
 | `ship-crisis-effects` | 118 | `:crew/no-npc-save` | 1 | Physical save for Crew Lost |
 | `spike-drill-outcomes` | 111 | `:mishap/recheck` | 3 | Pilot |
@@ -60,10 +60,10 @@ The migrated schema supports a direct join for all ten crises.
 ```clojure
 (require '[datalevin.core :as d])
 
-(d/q '[:find ?effect ?crisis
+(d/q '[:find ?row ?crisis
        :where
-       [?effect :crisis/ref ?crisis]
-       [?crisis :db/ident _]] db)
+       [?row :row/crisis ?crisis]
+       [?crisis :crisis/description _]] db)
 ```
 
 Check the ten crisis joins, three rechecks, two saves, two pharmaceutical

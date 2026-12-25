@@ -1,7 +1,7 @@
 (ns com.shc.stars-without-numbers.chapters.starships
   (:require [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource prose table dice-table cell-value running-head
+             :refer [resource index-table prose table dice-table cell-value running-head
                      chapter-rules stat-table roll-table]]))
 
 ;;; Starships
@@ -60,16 +60,18 @@
     (when-not rule (throw (ex-info "Missing Weapon Qualities" {:page 102})))
     (resource #'ship-weapon-rules rule)))
 
+(defn- hulls-source [db]
+  (stat-table db :reference ["Hull Type" "Cost" "Speed" "Armor" "HP" "Crew" "AC" "Power" "Mass" "Hard." "Class"]
+              #"(?m)^(.+) ([\d.]+[km]) (\S+) (\d+) (\d+) ([\d,/]+) (\d+) (\d+) (\d+) (\d+) (\w+)\h*$"
+              [:hull/type :hull/cost :hull/speed :hull/armor :hull/hp :hull/crew :hull/ac :hull/power :hull/mass :hull/hardpoints :hull/class]
+              :reference [:row/hull "hull-type"]))
+
 (defn hulls
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [95 95] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :hull}
   [db]
-  (resource #'hulls
-      (stat-table db :reference ["Hull Type" "Cost" "Speed" "Armor" "HP" "Crew" "AC" "Power" "Mass" "Hard." "Class"]
-                  #"(?m)^(.+) ([\d.]+[km]) (\S+) (\d+) (\d+) ([\d,/]+) (\d+) (\d+) (\d+) (\d+) (\w+)\h*$"
-                  [:hull/type :hull/cost :hull/speed :hull/armor :hull/hp :hull/crew :hull/ac :hull/power :hull/mass :hull/hardpoints :hull/class]
-                  :reference [:hull/ref "hull-type"])))
+  (resource #'hulls (index-table (hulls-source db) :row/hull)))
 
 (defn hull-crew
   {:query/book :stars-without-number :query/chapter :starships
@@ -80,48 +82,54 @@
     (d/q '[:find (distinct ?entry) .
            :in [?row ...] ?crew ?number
            :where
-           [(get ?row :hull/ref) ?id]
-           [(dissoc ?row :hull/ref) ?hull]
+           [(get ?row :row/hull) ?id]
+           [(dissoc ?row :row/hull) ?hull]
            [(get ?row :hull/crew) ?range]
            [(re-matches ?crew ?range) [_ ?low ?high]]
            [(?number ?low) ?minimum]
            [(?number ?high) ?maximum]
            [(assoc ?hull :db/ident ?id :crew/minimum ?minimum :crew/maximum ?maximum) ?entry]]
-         (:table/rows (hulls db)) #"([\d,]+)/([\d,]+)" cell-value)))
+         (:table/rows (hulls-source db)) #"([\d,]+)/([\d,]+)" cell-value)))
+
+(defn- ship-fittings-source [db]
+  (stat-table db :reference ["Ship Fitting" "Cost" "Power" "Mass" "Class" "Effect"]
+              #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
+              [:ship-fitting/name :ship-fitting/cost :ship-fitting/power :ship-fitting/mass :ship-fitting/class :ship-fitting/effect]
+              :reference [:row/ship-fitting "ship-fitting"]
+              :note-pattern #"(?ms)^Some (?:costs are marked with an asterisk.*?capital ship\.|power and mass entries are marked.*?not 25,000\.)"))
 
 (defn ship-fittings
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [97 97] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :ship-fitting}
   [db]
-  (resource #'ship-fittings
-      (stat-table db :reference ["Ship Fitting" "Cost" "Power" "Mass" "Class" "Effect"]
-                  #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
-                  [:ship-fitting/name :ship-fitting/cost :ship-fitting/power :ship-fitting/mass :ship-fitting/class :ship-fitting/effect]
-                  :reference [:ship-fitting/ref "ship-fitting"]
-                  :note-pattern #"(?ms)^Some (?:costs are marked with an asterisk.*?capital ship\.|power and mass entries are marked.*?not 25,000\.)")))
+  (resource #'ship-fittings (index-table (ship-fittings-source db) :row/ship-fitting)))
+
+(defn- ship-defenses-source [db]
+  (stat-table db :reference ["Ship Defense" "Cost" "Power" "Mass" "Class" "Effect"]
+              #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
+              [:ship-defense/name :ship-defense/cost :ship-defense/power :ship-defense/mass :ship-defense/class :ship-defense/effect]
+              :reference [:row/ship-defense "ship-defense"]))
 
 (defn ship-defenses
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [101 101] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :ship-defense}
   [db]
-  (resource #'ship-defenses
-      (stat-table db :reference ["Ship Defense" "Cost" "Power" "Mass" "Class" "Effect"]
-                  #"(?m)^(.+?) ([\d.*km/]+|No cost|Special) (\S+) (\S+) (Fighter|Frigate|Cruiser|Capital) +(.+)\h*$"
-                  [:ship-defense/name :ship-defense/cost :ship-defense/power :ship-defense/mass :ship-defense/class :ship-defense/effect]
-                  :reference [:ship-defense/ref "ship-defense"])))
+  (resource #'ship-defenses (index-table (ship-defenses-source db) :row/ship-defense)))
+
+(defn- ship-weapons-source [db]
+  (stat-table db :reference ["Ship Weapon" "Cost" "Dmg" "Power" "Mass" "Hard." "Class" "TL" "Qualities"]
+              #"(?m)^(.+?) (\S+) (\S+) (\d+) (\d+) (\d+) (\w+) (\d+) (.+)\h*$"
+              [:ship-weapon/name :ship-weapon/cost :ship-weapon/damage :ship-weapon/power :ship-weapon/mass :ship-weapon/hardpoints :ship-weapon/class :ship-weapon/tl :ship-weapon/qualities]
+              :reference [:row/ship-weapon "ship-weapon"]))
 
 (defn ship-weapons
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [103 103] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :ship-weapon}
   [db]
-  (resource #'ship-weapons
-      (stat-table db :reference ["Ship Weapon" "Cost" "Dmg" "Power" "Mass" "Hard." "Class" "TL" "Qualities"]
-                  #"(?m)^(.+?) (\S+) (\S+) (\d+) (\d+) (\d+) (\w+) (\d+) (.+)\h*$"
-                  [:ship-weapon/name :ship-weapon/cost :ship-weapon/damage :ship-weapon/power :ship-weapon/mass :ship-weapon/hardpoints :ship-weapon/class :ship-weapon/tl :ship-weapon/qualities]
-                  :reference [:ship-weapon/ref "ship-weapon"])))
+  (resource #'ship-weapons (index-table (ship-weapons-source db) :row/ship-weapon)))
 
 (defn ship-weapon-qualities
   {:query/book :stars-without-number :query/chapter :starships
@@ -144,12 +152,12 @@
                   [(parse-long ?rounds) ?count]
                   [(hash-map :ammo/rounds-per-mass ?count) ?capacity])
              (and [(not (re-find ?ammo ?tags))] [(identity {}) ?capacity]))
-           [(get ?row :ship-weapon/ref) ?id]
-           [(dissoc ?row :ship-weapon/ref) ?base]
+           [(get ?row :row/ship-weapon) ?id]
+           [(dissoc ?row :row/ship-weapon) ?base]
            [(merge ?base ?capacity) ?weapon]
            [(assoc ?weapon :db/ident ?id :ship-weapon/flak? ?flak :ship-weapon/cloud? ?cloud
                    :ship-weapon/clumsy? ?clumsy :ship-weapon/armor-piercing ?penetration) ?entry]]
-         (:table/rows (ship-weapons db)) #"AP (\d+)" #"Ammo (\d+)")))
+         (:table/rows (ship-weapons-source db)) #"AP (\d+)" #"Ammo (\d+)")))
 
 (defn example-starships
   {:query/book :stars-without-number :query/chapter :starships
@@ -293,25 +301,27 @@
                     [(assoc ?row :table/action ?id) ?entry]]
                   (:table/rows table) #"^[^.]+")))))
 
+(defn- ship-crises-source [db]
+  (dice-table "Ship Crisis"
+          (d/q '[:find [?die (distinct ?entry)]
+                 :in $ ?table ?row
+                 :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?table ?text) [_ ?die ?body]]
+                 [(re-seq ?row ?body) [[_ ?face ?name ?type]]]
+                 [(parse-long ?face) ?roll]
+                 [(com.shc.stars-without-numbers.chapters.shared/label-ident "crisis" ?name) ?id]
+                 [(hash-map :row/crisis ?id :table/roll ?roll
+                            :ship-crisis/name ?name :ship-crisis/type ?type) ?entry]]
+               db #"(?m)^(d10) Ship Crisis Type\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+) (\w+)$")
+              "Type"))
+
 (defn ship-crises
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [118 118] :query/kind :table
    :resource/kind :table :table/kind :dice :resource/entity :ship-crisis}
   [db]
-  (resource #'ship-crises
-      (dice-table "Ship Crisis"
-              (d/q '[:find [?die (distinct ?entry)]
-                     :in $ ?table ?row
-                     :where
-                     [_ :PDFTextStripper/getText ?text]
-                     [(re-find ?table ?text) [_ ?die ?body]]
-                     [(re-seq ?row ?body) [[_ ?face ?name ?type]]]
-                     [(parse-long ?face) ?roll]
-                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "crisis" ?name) ?id]
-                     [(hash-map :db/ident ?id :table/roll ?roll
-                                :ship-crisis/name ?name :ship-crisis/type ?type) ?entry]]
-                   db #"(?m)^(d10) Ship Crisis Type\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+) (\w+)$")
-                  "Type")))
+  (resource #'ship-crises (index-table (ship-crises-source db) :row/crisis)))
 
 (defn spike-transit-rules
   {:query/book :stars-without-number :query/chapter :starships
@@ -755,12 +765,12 @@
                          [(hash-map :vehicle/tonnage-divisor 2) ?facts])
                     (and [(= ?heading "Workshops")]
                          [(hash-map :workshop/personal-gear-minimum :hull/frigate) ?facts]))))
-           [(get ?row :ship-fitting/ref) ?id]
-           [(dissoc ?row :ship-fitting/ref) ?base]
+           [(get ?row :row/ship-fitting) ?id]
+           [(dissoc ?row :row/ship-fitting) ?base]
            [(merge ?base ?facts) ?fitting]
            [(assoc ?fitting :db/ident ?id :ship-fitting/description ?description :ship-fitting/heading ?heading
                    :source/page ?page) ?entry]]
-         (:table/rows (ship-fittings db)) (:sections/items (starships-rules db))
+         (:table/rows (ship-fittings-source db)) (:sections/items (starships-rules db))
          #"(?:^|(?<=\.) )([A-Z][\w’ -]{2,32}): (.*?)(?=(?<=\.) [A-Z][\w’ -]{2,32}: |\z)"
          #"Drive-(\d+) upgrade")))
 
@@ -799,11 +809,11 @@
                   [(hash-map :defense/surface-protection? true) ?facts])
              (and [(= ?name "Point Defense Lasers")]
                   [(hash-map :armor/ac-bonus 2 :defense/ammo-attacks-only? true) ?facts]))
-           [(get ?row :ship-defense/ref) ?id]
-           [(dissoc ?row :ship-defense/ref) ?base]
+           [(get ?row :row/ship-defense) ?id]
+           [(dissoc ?row :row/ship-defense) ?base]
            [(merge ?base ?facts) ?item]
            [(assoc ?item :db/ident ?id :ship-defense/description ?description) ?entry]]
-         (:table/rows (ship-defenses db)) (:sections/items (starships-rules db))
+         (:table/rows (ship-defenses-source db)) (:sections/items (starships-rules db))
          #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: | Ship Defense Cost|\z)")))
 
 (defn ship-crisis-effects
@@ -847,11 +857,11 @@
              (and [(= ?name "VIP Imperiled")]
                   [(hash-map :crisis/save :save/physical :crisis/saved-hp-loss-divisor 2
                              :crisis/failed-save :injury/mortal) ?facts]))
-           [(get ?row :db/ident) ?id]
-           [(dissoc ?row :db/ident) ?source]
+           [(get ?row :row/crisis) ?id]
+           [(dissoc ?row :row/crisis :table/roll) ?source]
            [(merge ?source ?facts) ?item]
-           [(assoc ?item :crisis/ref ?id :crisis/description ?description) ?entry]]
-         (:table/rows (ship-crises db)) (:sections/items (starships-rules db))
+           [(assoc ?item :db/ident ?id :crisis/description ?description) ?entry]]
+         (:table/rows (ship-crises-source db)) (:sections/items (starships-rules db))
          #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: | d10 Ship Crisis Type|\z)")))
 
 (defn spike-drill-outcomes
@@ -895,13 +905,21 @@
 
   (ship-weapon-rules db)
 
+  (hulls-source db)
+
   (hulls db)
 
   (hull-crew db)
 
+  (ship-fittings-source db)
+
   (ship-fittings db)
 
+  (ship-defenses-source db)
+
   (ship-defenses db)
+
+  (ship-weapons-source db)
 
   (ship-weapons db)
 
@@ -912,6 +930,8 @@
   (spike-drill-modifiers db)
 
   (spike-drill-mishaps db)
+
+  (ship-crises-source db)
 
   (ship-crises db)
 
