@@ -856,7 +856,7 @@
                   [(hash-map :crisis/prevents-targeting? true) ?facts])
              (and [(= ?name "VIP Imperiled")]
                   [(hash-map :crisis/save :save/physical :crisis/saved-hp-loss-divisor 2
-                             :crisis/failed-save :injury/mortal) ?facts]))
+                             :crisis/failed-save :injury/mortal :injury/rule :swn.rule/injury) ?facts]))
            [(get ?row :row/crisis) ?id]
            [(dissoc ?row :row/crisis :table/roll) ?source]
            [(merge ?source ?facts) ?item]

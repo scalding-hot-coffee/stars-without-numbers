@@ -454,3 +454,30 @@ target costs. Tissue Integrity Field reaches them via `:technique/augments`.
 Synthetic Adaptation changes who pays. An implant's permanent cost and a
 grant's activation cost are different facts. Test an inherited cost and
 a cross-chapter exception against the same rule after reopening the DB.
+
+### Review the exported chapter, including continuations
+
+1. Run every public query and each private extractor used in REPL examples.
+   Save complete EDN keyed by qualified symbol outside the repo, read it back,
+   and compare with the original values. Exclude helper results from publication
+   and ownership counts. Review each subsection against the printed pages.
+2. Verify the last entry before a sidebar and the first one after it. Check
+   neighboring pages, timing variants, paragraphs split at a slash, and
+   text that looks like a heading at the end of a paragraph. Compare the
+   printed labels with the extracted set. Counts alone missed four actions
+   on page 51 because the old test expected only the page 50 entries.
+3. Follow each declared link and look for missing links in the other
+   direction. Search for equipment names used as field names, loosely
+   related keywords, redundant grant descriptions and equivalent modifiers
+   under different keys. A valid reference registry cannot detect a
+   relationship that was never modeled. Leave units and field selectors
+   distinct from entity references.
+4. A section can point directly to a definition or table. Keep each printed
+   placement, including quick references. Both appearances of the skill
+   difficulty table share an ID. Test that the chapter renders in printed
+   order without copying table rows into another section's paragraphs.
+   When the PDF extraction order conflicts with print, check both columns.
+5. Keep calculation fields numeric and provide display fields for exceptions.
+   Test the last open-ended row, such as XP for levels 11 and up. Re-run
+   preparation and replacement on a copy of a previously published edition
+   as well as testing first import. Field type changes can fail only on upgrade.

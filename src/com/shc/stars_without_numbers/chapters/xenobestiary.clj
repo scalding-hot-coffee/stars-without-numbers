@@ -197,6 +197,41 @@
                    db #"(?ms)^(d20) Lens d20 Lens\n((?:\d[^\n]+\n)+)(.*?)^Aliens •207"
                    #"(\d+) (\w+)" running-head #"(?ms)^([A-Z]\w+)\n(.*?)(?=^[A-Z]\w+$|\z)" prose))))
 
+(defn npc-morale-triggers
+  "Additional and alternative morale triggers in NPC and beast guidance."
+  {:query/book :stars-without-number :query/chapter :xenobestiary
+   :query/pages [195 200] :query/kind :entities
+   :resource/kind :collection :resource/entity :morale-trigger :resource/name "Morale"}
+  [db]
+  (resource #'npc-morale-triggers
+    {:morale/rule :swn.rule/morale
+     :collection/items
+     (d/q '[:find (distinct ?trigger) .
+            :in [?section ...]
+            :where
+            [(get ?section :section/page) ?page]
+            [(get ?section :section/paragraphs) [?text ...]]
+            (or-join [?text ?page ?trigger]
+              (and [(= ?page 195)]
+                   [(clojure.string/includes? ?text "faces unusual peril")]
+                   [(hash-map :section/page ?page :morale/subject :morale/npc
+                              :morale/when :morale/unusual-peril) ?trigger])
+              (and [(= ?page 195)]
+                   [(clojure.string/includes? ?text "first time it looks like they’re losing")]
+                   [(hash-map :section/page ?page :morale/subject :morale/group
+                              :morale/when :morale/first-sign-of-losing
+                              :morale/alternative-to-half-down? true) ?trigger])
+              (and [(= ?page 195)]
+                   [(clojure.string/includes? ?text "NPCs with no martial aptitude")]
+                   [(hash-map :section/page ?page :morale/subject :morale/no-martial-aptitude
+                              :morale/when :morale/lethal-combat-begins
+                              :morale/failure-outcomes #{:morale/freeze :morale/flee :morale/ignore}) ?trigger])
+              (and [(= ?page 200)]
+                   [(clojure.string/includes? ?text "harms the predator")]
+                   [(hash-map :section/page ?page :morale/subject :morale/predator
+                              :morale/when :morale/first-harm-from-prey) ?trigger]))]
+          (:sections/items (xenobestiary-rules db)))}))
+
 (defn creature-poison-rules
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [201 201] :query/kind :entities
@@ -218,10 +253,8 @@
                [(re-find ?difficulty ?text) [_ ?n]]
                [(parse-long ?n) ?target]
                [(hash-map :db/ident :swn.rule/creature-poison
-                          :poison/independent-rolls 3
-                          :poison/usual-save :save/physical :poison/treatment-skill :skill/heal
-                          :poison/treatment-attribute :attribute/intelligence
-                          :poison/usual-difficulty ?target :poison/attempts 1) ?rule]]
+                          :poison/base-rule :swn.rule/poison :poison/independent-rolls 3
+                          :hazard/typical-difficulty ?target) ?rule]]
              (:sections/items (xenobestiary-rules db))
              #"difficulty is usually (\d+), with one check allowed")]
     (when-not rule (throw (ex-info "Missing Styling the Beast" {:page 201})))
@@ -362,6 +395,8 @@
   (poison-table db)
 
   (alien-lenses db)
+
+  (npc-morale-triggers db)
 
   (creature-poison-rules db)
 

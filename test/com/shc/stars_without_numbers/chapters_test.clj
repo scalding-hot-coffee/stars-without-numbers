@@ -8,6 +8,7 @@
             [com.shc.stars-without-numbers.chapters.character-creation :as character]
             [com.shc.stars-without-numbers.db :as db]
             [com.shc.stars-without-numbers.game-questions-test :as questions]
+            [com.shc.stars-without-numbers.hazard-rules-test :as hazards]
             [com.shc.stars-without-numbers.psionic-abilities-test :as psionics]
             [datalevin.core :as d]))
 
@@ -54,7 +55,7 @@
             by-var (into {} (map (juxt identity #(% snapshot))) queries)
             results (into {} (for [[v result] by-var] [(:name (meta v)) result]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 197 (count by-var)))
+          (is (= 202 (count by-var)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
@@ -100,8 +101,8 @@
                         rows (:sections/items (results name))]]
             (is (= (count rows) (count (set (map (juxt :section/page :section/index) rows)))) (str name))
             (is (every? #(and (<= start (:section/page %) end)
-                              (if (:section/rule %)
-                                (= #{:section/page :section/index :section/rule} (set (keys %)))
+                              (if-let [link (some (set (keys %)) [:section/rule :section/table :section/action :section/combat-action])]
+                                (= #{:section/page :section/index link} (set (keys %)))
                                 (and (not (str/blank? (:section/title %)))
                                      (vector? (:section/paragraphs %))
                                      (seq (:section/paragraphs %))))) rows) (str name))))
@@ -450,7 +451,7 @@
                      [:focus/diplomat 2 :reaction/minimum-seconds 30]
                      [:focus/gunslinger 2 :ability/uses-per-round 1]
                      [:focus/hacker 1 :check/dice "3d6"]
-                     [:focus/hacker 2 :hack/duration-die "1d4"]
+                     [:focus/hacker 2 :hacking/duration-die "1d4"]
                      [:focus/healer 1 :ability/action :action/on-turn]
                      [:focus/healer 2 :first-aid/die "1d6"]
                      [:focus/henchkeeper 1 :henchmen/levels-per-henchman 3]
@@ -507,9 +508,9 @@
                 by-id (into {} (map (juxt :technique-effect/technique identity)) effects)
                 by-level (into {} (map (juxt (juxt :technique-level/technique :technique/level) identity)) levels)
                 ids (set (map :db/ident (concat cores powers)))]
-            (is (= [0 true 0 1 true true]
+            (is (= [0 true 0 true true]
                    ((juxt :training/core-minimum-level :training/core-automatic? :training/core-cost
-                          :training/additional-cost-per-level :training/retraining-gm-approval?
+                          :training/retraining-gm-approval?
                           :training/retraining-equal-or-lower?) training)))
             (is (= (:db/ident (results 'class-advancement-rules)) (:training/advancement-rule training)))
             (is (= [1 true true true :duration/scene]
@@ -607,7 +608,7 @@
             (doseq [[rule start] (map vector rules ["Many curative" "Everything a precog" "Telepathy operates"])]
               (is (str/starts-with? (:rule/description rule) start))
               (is (= (:resource/name rule) (:rule/name rule)))))
-          (is (= #{6 8 10 12 "14+"} (set (map :skill-check/difficulty (:table/rows (results 'skill-check-difficulties)))))))
+          (is (= #{6 8 10 12 14} (set (map :check/difficulty (:table/rows (results 'skill-check-difficulties)))))))
 
         (testing "Systems preserve the sources and resolve cross-chapter references"
           (let [saves (results 'saving-throws)
@@ -628,12 +629,34 @@
                           [(get ?save :save/best-modifier-from) ?pair]]
                         (:collection/items (results 'psionic-abilities)) (:collection/items saves))))
             (is (= 4 (count types)))
-            (is (= 11 (count actions)))
-            (is (every? types (map :combat-action/type actions)))
+            (let [sections (:sections/items (results 'systems-rules))
+                  entries (filter :section/rule sections)
+                  rules (into {} (map (juxt :db/ident identity)) (vals results))
+                  rows (:table/rows (results 'skill-check-difficulties))]
+              (is (= 25 (count entries)))
+              (is (= #{[47 1] [49 2] [55 1] [55 2] [55 3] [56 2] [57 1] [57 4] [59 2]}
+                     (set (map (juxt :section/page :section/index) (filter :section/table sections)))))
+              (is (= [0 1 2 3] (sort (for [s sections :when (and (= 51 (:section/page s)) (:section/combat-action s))]
+                                        (:section/index s)))))
+              (doseq [{:section/keys [page rule]} entries]
+                (is (= page (:section/page (rules rule))) (str rule))
+                (is (seq (:rule/description (rules rule))) (str rule)))
+              (is (= #{47 59} (set (for [s sections :when (= :swn.table/skill-check-difficulties (:section/table s))]
+                                     (:section/page s)))))
+              (is (= [14] (map :check/difficulty (filter :check/open-ended? rows))))
+              (is (= (set (map :db/ident actions)) (set (keep :section/combat-action sections))))
+              (is (not-any? #{"Skill Check Difficulties" "New Skill" "Common Hacking Actions Difficulty"
+                              "Pick up an Item Move Action" "Circumstance Mod"}
+                            (mapcat :section/paragraphs sections)))
+              (is (str/includes? (:rule/description (results 'opposed-skill-checks)) "Str/Exert"))
+              (is (not (str/includes? (:rule/description (results 'focus-advancement-rules)) "New Skill"))))
+            (is (= 15 (count actions)))
+            (is (every? types (map :combat-action/timing actions)))
             (is (= [:action/instant :action/on-turn 59]
-                   ((juxt :combat-action/type :combat-action/summary-action :source/summary-page) dropped)))
-            (is (= [10 8 6 1] ((juxt :stabilize/no-tools :stabilize/medkit :stabilize/lazarus-patch
-                                     :stabilize/difficulty-per-elapsed-round) injury)))
+                   ((juxt :combat-action/timing :combat-action/summary-action :source/summary-page) dropped)))
+            (is (= 1 (:stabilize/difficulty-per-elapsed-round injury)))
+            (is (= {nil 10 :equipment/medkit 8 :equipment/lazarus-patch 6}
+                   (into {} (map (juxt :stabilize/equipment :stabilize/difficulty)) (:stabilize/options injury))))
             (is (= -1 (:check/untrained-penalty (results 'skill-check-rules))))
             (is (= 3 (:falling/full-meters-per-die (results 'falling-rules))))))
 
@@ -772,7 +795,7 @@
             (is (= 5000 (:loot/credits-for-second-level (results 'loot-advancement-rules))))
             (is (= 12 (count (set (map (juxt :table/roll :interval/field) intervals)))))
             (is (= 1 (count (filter :interval/instant? intervals))))
-            (is (= 9 (:poison/usual-difficulty (results 'creature-poison-rules))))
+            (is (= 9 (:hazard/typical-difficulty (results 'creature-poison-rules))))
             (is (= 9 (count (items 'faction-actions))))
             (is (= #{:attack/damage :counter/damage} (some :attack/tie (items 'faction-actions))))
             (is (= (set (map :db/ident (filter :attack/special? (items 'asset-combat))))
@@ -819,6 +842,33 @@
             (is (every? :damage/dice (items 'melee-weapon-effects)))
             (is (= (set (range 5)) (set (map :skill/level (:table/rows (results 'skill-level-table))))))))
 
+        (testing "Hacking outcomes, modifiers and advancement schedules"
+          (let [index (:table/rows (results 'hacking-actions))
+                actions (:collection/items (results 'example-hacking-actions))
+                by-id (into {} (map (juxt :db/ident identity)) actions)
+                modifiers (mapcat :table/rows (:table/tables (results 'hacking-modifiers)))
+                xp (:table/rows (results 'experience-table))
+                extension (first (filter :experience/from-level xp))
+                totals (into {} (keep #(when (:experience/level %)
+                                        [(:experience/level %) (:experience/total-required %)])) xp)]
+            (is (= 6 (count actions) (count index)))
+            (is (= (set (map :row/hacking-action index)) (set (keys by-id))))
+            (is (every? #(= #{:row/hacking-action} (set (keys %))) index))
+            (is (every? #(not (str/includes? (:hacking/description %) "(Difficulty ")) actions))
+            (is (:hacking/alerts-overseers? (by-id :hacking-action/sabotage-a-system)))
+            (is (not-any? :table/name modifiers))
+            (is (= [1 24] ((juxt :hacking/modifier :hacking/repeat-window-hours)
+                           (first (filter :hacking/per-prior-attempt? modifiers)))))
+            (is (= [11 24 true] ((juxt :experience/from-level :experience/points-per-level
+                                      :experience/gm-discretion?) extension)))
+            (is (every? (fn [row] (every? #(some? (get row %))
+                                          (or (:table/fields row) (:table/fields (results 'experience-table))))) xp))
+            (is (= [117 141] (mapv #(+ (totals 10) (* % (:experience/points-per-level extension))) [1 2])))
+            (is (= [[1 1 1] [2 2 1] [3 3 3] [4 4 6] [5 5 9]]
+                   (sort (map (juxt :attribute/purchase-number :attribute/skill-point-cost
+                                    :attribute/minimum-character-level)
+                              (:table/rows (results 'attribute-boost-costs))))))))
+
         (testing "The complete game database can be reopened and queried without the PDF"
           (let [dir (temp-dir)
                 records (mapv by-var queries)]
@@ -829,7 +879,7 @@
                 (try
                   (let [db (d/db game)]
                     (is (= (count records) (count (d/datoms db :ave :resource/query))))
-                    (is (= 1241 (count (d/datoms db :ave :db/ident))))
+                    (is (= 1269 (count (d/datoms db :ave :db/ident))))
                     (is (= (set (ch/query-symbols {}))
                            (set (d/q '[:find [?q ...] :where [_ :resource/query ?q]] db))))
                     (testing "Both background tables point to the same twenty profiles"
@@ -957,8 +1007,40 @@
                                     [?focus :db/ident ?focus-id]
                                     [?choice :focus-choice/skill ?skill]
                                     [?skill :db/ident ?skill-id]] db))))
+                    (testing "Hacker modifies the same check that Subvert a System requires"
+                      (is (= #{[10 :action/main "3d6" 1 24]}
+                             (d/q '[:find ?difficulty ?action ?dice ?penalty ?hours
+                                    :where
+                                    [?row :row/hacking-action ?hack]
+                                    [?hack :db/ident :hacking-action/subvert-a-system]
+                                    [?hack :hacking/difficulty ?difficulty]
+                                    [?hack :hacking/control-action ?timing]
+                                    [?timing :db/ident ?action]
+                                    [?hack :hacking/rule ?rule]
+                                    [?grant :hacking/rule ?rule]
+                                    [?grant :ability/focus ?focus]
+                                    [?focus :db/ident :focus/hacker]
+                                    [?grant :check/dice ?dice]
+                                    [?rule :hacking/repeat-modifier ?repeat]
+                                    [?repeat :hacking/modifier ?penalty]
+                                    [?repeat :hacking/repeat-window-hours ?hours]] db))))
+                    (testing "A snap attack can use the general attack and Shock rules via its melee option"
+                      (is (= #{[:swn.rule/attack :swn.rule/shock]}
+                             (d/q '[:find ?attack-id ?shock-id
+                                    :where
+                                    [?a :db/ident :combat-action/make-a-snap-attack]
+                                    [?a :combat-action/abilities ?grant]
+                                    [?grant :attack/options ?option]
+                                    [?option :db/ident :combat-action/make-a-melee-attack]
+                                    [?option :combat-action/abilities ?ability]
+                                    [?ability :attack/rule ?attack]
+                                    [?attack :db/ident ?attack-id]
+                                    [?attack :shock/rule ?shock]
+                                    [?shock :db/ident ?shock-id]
+                                    [?shock :shock/minimum-hit-damage? true]] db))))
                     (questions/check-game db)
                     (psionics/check-game db)
+                    (hazards/check-game db)
                     (testing "Intermediate mechanics stay out of the edition"
                       (is (empty? (d/datoms db :ave :technique-effect/technique)))
                       (is (empty? (d/datoms db :ave :technique-level/technique)))
@@ -1008,11 +1090,11 @@
                                                 [?options :schema/items ?option]
                                                 [?option :suggestion/text _]] db))))
                       (doseq [[edge n] {:ability/technique 118 :ability/cyberware 46
-                                        :ability/equipment-mod 14 :ability/combat-action 12}]
+                                        :ability/equipment-mod 14 :ability/combat-action 16}]
                         (is (= n (count (d/q '[:find ?grant :in $ ?edge :where
                                                [?grant ?edge ?owner] [?owner :db/ident _]]
                                              db edge))) (str edge)))
-                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 3 :strain/rule 53
+                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 28 :section/table 9 :section/action 4 :section/combat-action 15 :strain/rule 53
                                                     :row/crisis 10 :crisis/save 1 :crew/no-npc-save 1
                                                     :mishap/recheck 3 :healing/add-skill 1 :stim/unwilling-save 1
                                                     :purchase/granted-asset 1 :attack/during 1 :homeworld/inherits 1}]

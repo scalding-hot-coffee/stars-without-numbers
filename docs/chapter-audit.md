@@ -8,7 +8,7 @@ records and selected source passages, not a line-by-line rules verification.
 
 ## Implemented changes
 
-The revised edition has 197 published queries, two intermediate queries and 1,241 named entities.
+The revised edition has 202 published queries, two intermediate queries and 1,269 named entities.
 The tables below preserve the original findings and acceptance cases.
 
 | Area | Result |
@@ -16,7 +16,7 @@ The tables below preserve the original findings and acceptance cases.
 | Reference storage | Nine fields now link 20 facts to definitions. The combined refresh checks ownership and upgrades eligible fields transactionally. |
 | Psionics | `psionic-abilities` yields 118 grants from 30 core levels and 63 other effects. Choices, shared commitments and dependent benefits remain distinguishable. |
 | Equipment | `cyberware-abilities` yields 46 grants. `equipment-mod-abilities` yields 14. Item-specific requirements stay on the applicable effect. |
-| Systems | `combat-action-abilities` yields 12 grants for 11 activations, including separate durations for Total Defense. |
+| Systems | `combat-action-abilities` yields 16 grants for 15 activations, including separate durations for Total Defense. |
 | Starships | 10 ships link 88 installations to a 73-entry catalog. Cargo, base drives and ammunition have separate quantities. |
 | Other chapters | 30 holdings link to eight owners. Six poison effects have independent timing rolls. Two trade stages have distinct risk checks. All 16 rewards have numeric amounts. The 100 tag definitions retain 500 prompts and 1,636 ordered suggestions. |
 

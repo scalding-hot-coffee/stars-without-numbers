@@ -262,7 +262,7 @@
                       [(re-seq ?integer ?text) [_ ?digits]]
                       [(parse-long ?digits) ?difficulty]
                       [(hash-map :technique/augments :technique/psychic-succor :effort/surcharge ?cost
-                                 :purification/cures #{:poison :disease} :purification/congenital? false
+                                 :purification/condition-rules #{:swn.rule/poison :swn.rule/disease} :purification/congenital? false
                                  :purification/resistance-check :skill/biopsionics
                                  :purification/attribute :attribute/wisdom :purification/minimum-difficulty ?difficulty) ?facts])
 
@@ -1244,7 +1244,7 @@
                [(clojure.string/includes? ?rules "equal or lower required skill level") ?limited]
                [(hash-map :db/ident :swn.rule/psionic-training
                           :training/core-minimum-level ?minimum :training/core-automatic? ?automatic
-                          :training/core-cost 0 :training/additional-cost-per-level 1
+                          :training/core-cost 0
                           :training/advancement-rule :swn.rule/class-advancement
                           :training/retraining-gm-approval? ?permission
                           :training/retraining-equal-or-lower? ?limited) ?rule]]

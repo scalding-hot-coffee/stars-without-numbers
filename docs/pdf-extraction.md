@@ -601,7 +601,7 @@ listed facts are available. Other conditions can still require reading the text.
 | --- | --- | --- |
 | Character Creation | Background outcomes, class choices, focus benefits and skill restrictions | Check situational benefits and interactions individually. |
 | Psionics | Six disciplines, 30 core levels, 63 technique effects, Effort and System Strain | Distinguish base cost, surcharges and waivers. Destination safety remains situational. |
-| Systems | Three saves, four action types, eleven common actions, checks, injuries and hazards | Keep conflicting rulings. Page 50 calls dropping an item Instant. The summary on page 59 says On Turn. |
+| Systems | Three saves, four action types, fifteen common actions, checks, injuries and hazards | Keep conflicting rulings. Page 50 calls dropping an item Instant. The summary on page 59 says On Turn. |
 | Equipment and Vehicles | Vehicle combat, seven mount capacities, eight drone ranges, 16 fittings, 24 implants, special ammunition and Shock | The text leaves cycle mount capacity unspecified. Implant records retain the description for situational restrictions. |
 | Starships | 45 fittings, 18 mods, 18 combat actions, spike travel, maintenance and field repairs | Keep unprinted component costs absent. Check each fitting description for prerequisites and exceptions. |
 | The History of Space | Ordered events and years | Narrative context stays in the text. |
@@ -784,3 +784,32 @@ with the original set and count. For abilities, check references across
 queries. For exceptions, test both sides. For instance, Effortless
 Apportation waives the base cost and leaves Burdened Apportation's extra
 point committed for the day. No dice are rolled by these queries.
+
+### Systems reading order and rule ownership
+
+Order the entries of `systems-rules` by printed page and index. Read ordinary
+paragraphs directly. For an indexed entry, follow its `:section/rule`,
+`:section/table`, `:section/action` or `:section/combat-action` reference.
+A chapter can reuse a table at several positions. For example, pages 47 and
+59 share one set of skill check difficulties. `:check/difficulty` is numeric
+and the highest row has `:check/open-ended? true`. For the XP table use
+row-level `:table/fields` when present, falling back to the table fields.
+The last row describes an increment instead of an absolute XP total.
+
+```clojure
+(d/q '[:find ?name ?timing
+       :where
+       [?position :section/page 51]
+       [?position :section/combat-action ?action]
+       [?action :combat-action/name ?name]
+       [?action :combat-action/timing ?type]
+       [?type :action/name ?timing]] game)
+```
+
+An action's timing, additional cost and later trigger can differ. Hold An
+Action uses Move to reserve actions, then Instant to release them. Drop an
+Item has different timings in the main text and summary. For Shock, follow
+the attack's rule to the Equipment definition. For an assisted stabilization
+check, follow the option to its equipment. Page 53 describes expenditure
+on failure while page 74 describes a single patch with retries. Preserve
+both source statements and leave inventory adjudication to the caller.

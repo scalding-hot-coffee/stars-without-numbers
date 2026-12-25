@@ -1450,15 +1450,17 @@
                       [(last ?values) ?digits]
                       [(parse-long ?digits) ?minutes]
                       [(vector (hash-map :ability/type :ability/check :ability/description ?one
-                                         :check/scopes #{:check/hacking} :check/dice ?pool
+                                         :hacking/rule :swn.rule/program-check :check/dice ?pool
                                          :check/drop-lowest 1)) ?first]
                       [(clojure.string/split ?two (re-pattern " (?=You have an instinctive)"))
                        [?two0 ?two1]]
                       [(vector (hash-map :ability/type :ability/duration :ability/description ?two0
-                                         :hack/duration-die ?duration :hack/duration-skill :skill/program
-                                         :hack/minutes-per-unit ?minutes)
+                                         :hacking/rule :swn.rule/program-check
+                                         :hacking/duration-die ?duration :hacking/control-bonus-skill :skill/program
+                                         :hacking/minutes-per-unit ?minutes)
                                (hash-map :ability/type :ability/protocols :ability/description ?two1
-                                         :hack/always-familiar? true :hack/requires-protocols? false)) ?second])
+                                         :hacking/protocols :swn.rule/data-protocols
+                                         :hacking/always-familiar? true :hacking/requires-protocols? false)) ?second])
 
                  (and [(= ?id :focus/healer)]
                       [(re-find ?die ?one) ?pool]
@@ -1562,7 +1564,7 @@
                                          :shock/bonus ?bonus
                                          :shock/weapon-types #{:weapon/melee :weapon/unarmed})
                                (hash-map :ability/type :ability/minimum-damage :ability/description ?two1
-                                         :shock/minimum-hit-damage? true)) ?second])
+                                         :shock/rule :swn.rule/shock)) ?second])
 
                  (and [(= ?id :focus/sniper)]
                       [(re-find ?die ?one) ?pool]
