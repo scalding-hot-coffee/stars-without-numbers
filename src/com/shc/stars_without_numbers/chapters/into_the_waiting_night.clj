@@ -19,10 +19,8 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (into-the-waiting-night-rules db))
+  (into-the-waiting-night-rules db)
 
-(comment
   (d/close conn))

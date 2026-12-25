@@ -295,50 +295,36 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (normalize-label "Skill Level"))
+  (normalize-label "Skill Level")
 
-(comment
   (resource (requiring-resolve 'com.shc.stars-without-numbers.chapters.character-creation/skills)
-            :collection/items #{}))
+            :collection/items #{})
 
-(comment
-  (paragraphs "First para-\ngraph.\nSecond paragraph."))
+  (paragraphs "First para-\ngraph.\nSecond paragraph.")
 
-(comment
-  (prose "A wrapped \nline.\nAnother paragraph."))
+  (prose "A wrapped \nline.\nAnother paragraph.")
 
-(comment
-  (table :lookup ["Score" "Modifier"] #{{:attribute/score 10 :attribute/modifier 0}}))
+  (table :lookup ["Score" "Modifier"] #{{:attribute/score 10 :attribute/modifier 0}})
 
-(comment
-  (dice-table "Background" ["d20" #{{:table/roll 1 :background/name "Barbarian"}}]))
+  (dice-table "Background" ["d20" #{{:table/roll 1 :background/name "Barbarian"}}])
 
-(comment
-  (label-ident "skill" "Shoot"))
+  (label-ident "skill" "Shoot")
 
-(comment
-  (cell-value "10,000"))
+  (cell-value "10,000")
 
-(comment
   (chapter-rules db #"(?ms)^(A Word to Newbies\n.*?)^Rolling a Character$" 1
-                 "A Word to Newbies|INTO THE WAITING NIGHT"))
+                 "A Word to Newbies|INTO THE WAITING NIGHT")
 
-(comment
   (stat-table db :lookup ["Circumstance" "Mod"]
               #"(?m)^(.+) ([+-]\d+)\h*$"
-              [:hit-roll/circumstance :hit-roll/modifier]))
+              [:hit-roll/circumstance :hit-roll/modifier])
 
-(comment
-  (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)"))
+  (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)")
 
-(comment
-  (column-rolls db 180 "problem" #{"The Restraint"}))
+  (column-rolls db 180 "problem" #{"The Restraint"})
 
-(comment
-  (linked-rolls db 181))
+  (linked-rolls db 181)
 
-(comment
   (d/close conn))

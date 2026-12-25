@@ -889,82 +889,56 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (starships-rules db))
+  (starships-rules db)
 
-(comment
-  (ship-weapon-rules db))
+  (ship-weapon-rules db)
 
-(comment
-  (hulls db))
+  (hulls db)
 
-(comment
-  (hull-crew db))
+  (hull-crew db)
 
-(comment
-  (ship-fittings db))
+  (ship-fittings db)
 
-(comment
-  (ship-defenses db))
+  (ship-defenses db)
 
-(comment
-  (ship-weapons db))
+  (ship-weapons db)
 
-(comment
-  (ship-weapon-qualities db))
+  (ship-weapon-qualities db)
 
-(comment
-  (example-starships db))
+  (example-starships db)
 
-(comment
-  (spike-drill-modifiers db))
+  (spike-drill-modifiers db)
 
-(comment
-  (spike-drill-mishaps db))
+  (spike-drill-mishaps db)
 
-(comment
-  (ship-crises db))
+  (ship-crises db)
 
-(comment
-  (spike-transit-rules db))
+  (spike-transit-rules db)
 
-(comment
-  (spike-drill-rules db))
+  (spike-drill-rules db)
 
-(comment
-  (ship-combat-actions db))
+  (ship-combat-actions db)
 
-(comment
-  (ship-fitting-rules db))
+  (ship-fitting-rules db)
 
-(comment
-  (mod-maintenance-rules db))
+  (mod-maintenance-rules db)
 
-(comment
-  (field-repair-rules db))
+  (field-repair-rules db)
 
-(comment
-  (ship-maintenance-rules db))
+  (ship-maintenance-rules db)
 
-(comment
-  (hull-repair-rules db))
+  (hull-repair-rules db)
 
-(comment
-  (starship-mods db))
+  (starship-mods db)
 
-(comment
-  (ship-fitting-effects db))
+  (ship-fitting-effects db)
 
-(comment
-  (ship-defense-effects db))
+  (ship-defense-effects db)
 
-(comment
-  (ship-crisis-effects db))
+  (ship-crisis-effects db)
 
-(comment
-  (spike-drill-outcomes db))
+  (spike-drill-outcomes db)
 
-(comment
   (d/close conn))

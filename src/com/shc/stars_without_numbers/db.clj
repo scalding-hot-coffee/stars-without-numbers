@@ -164,29 +164,23 @@
 (comment
   (do
     (def conn (connect))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (count (resource-retractions db)))
+  (count (resource-retractions db))
 
-(comment
   ;; Demonstrate removal on an empty, temporary connection.
   (let [scratch (d/create-conn)]
     (try (retract-resources! scratch)
-         (finally (d/close scratch)))))
+         (finally (d/close scratch))))
 
-(comment
-  (replace-resources! conn (resources/extract db)))
+  (replace-resources! conn (resources/extract db))
 
-(comment
   ;; Explicitly rebuild derived resources, then refresh the db value.
   (transact-resources! conn)
-  (def db (d/db conn)))
+  (def db (d/db conn))
 
-(comment
-  (current-snapshot "data/resources"))
+  (current-snapshot "data/resources")
 
-(comment
   ;; After build-resources! has published a standalone edition.
   (let [game (connect-resources)]
     (try
@@ -197,13 +191,10 @@
              [?bonus :ability/eligible-skills ?option]
              [?bonus :ability/focus ?focus]
              [?focus :focus/name ?name]] (d/db game))
-      (finally (d/close game)))))
+      (finally (d/close game))))
 
-(comment
-  (publish-resources! "data/resources" (resources/extract db)))
+  (publish-resources! "data/resources" (resources/extract db))
 
-(comment
-  (build-resources! db))
+  (build-resources! db)
 
-(comment
   (d/close conn))

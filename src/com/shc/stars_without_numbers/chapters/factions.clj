@@ -383,40 +383,28 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (factions-rules db))
+  (factions-rules db)
 
-(comment
-  (faction-ratings db))
+  (faction-ratings db)
 
-(comment
-  (faction-assets db))
+  (faction-assets db)
 
-(comment
-  (asset-combat db))
+  (asset-combat db)
 
-(comment
-  (faction-tags db))
+  (faction-tags db)
 
-(comment
-  (example-factions db))
+  (example-factions db)
 
-(comment
-  (faction-turn-rules db))
+  (faction-turn-rules db)
 
-(comment
-  (faction-actions db))
+  (faction-actions db)
 
-(comment
-  (special-asset-attacks db))
+  (special-asset-attacks db)
 
-(comment
-  (faction-tag-assets db))
+  (faction-tag-assets db)
 
-(comment
-  (example-faction-assets db))
+  (example-faction-assets db)
 
-(comment
   (d/close conn))

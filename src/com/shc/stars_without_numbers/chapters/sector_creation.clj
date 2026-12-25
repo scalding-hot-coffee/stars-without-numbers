@@ -224,34 +224,24 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (sector-creation-rules db))
+  (sector-creation-rules db)
 
-(comment
-  (star-placement-rules db))
+  (star-placement-rules db)
 
-(comment
-  (world-tag-rules db))
+  (world-tag-rules db)
 
-(comment
-  (world-tag-index db))
+  (world-tag-index db)
 
-(comment
-  (world-tags db))
+  (world-tags db)
 
-(comment
-  (world-generation-tables db))
+  (world-generation-tables db)
 
-(comment
-  (other-world-tables db))
+  (other-world-tables db)
 
-(comment
-  (system-points-of-interest db))
+  (system-points-of-interest db)
 
-(comment
-  (primary-world-rules db))
+  (primary-world-rules db)
 
-(comment
   (d/close conn))

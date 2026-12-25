@@ -322,61 +322,42 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (xenobestiary-rules db))
+  (xenobestiary-rules db)
 
-(comment
-  (reaction-table db))
+  (reaction-table db)
 
-(comment
-  (npcs db))
+  (npcs db)
 
-(comment
-  (human-combat db))
+  (human-combat db)
 
-(comment
-  (expert-system-levels db))
+  (expert-system-levels db)
 
-(comment
-  (robots db))
+  (robots db)
 
-(comment
-  (robot-combat db))
+  (robot-combat db)
 
-(comment
-  (beasts db))
+  (beasts db)
 
-(comment
-  (beast-combat db))
+  (beast-combat db)
 
-(comment
-  (creature-tables db))
+  (creature-tables db)
 
-(comment
-  (beast-body-table db))
+  (beast-body-table db)
 
-(comment
-  (poison-table db))
+  (poison-table db)
 
-(comment
-  (alien-lenses db))
+  (alien-lenses db)
 
-(comment
-  (creature-poison-rules db))
+  (creature-poison-rules db)
 
-(comment
-  (poison-effects db))
+  (poison-effects db)
 
-(comment
-  (poison-intervals db))
+  (poison-intervals db)
 
-(comment
-  (npc-effort-rules db))
+  (npc-effort-rules db)
 
-(comment
-  (swarm-rules db))
+  (swarm-rules db)
 
-(comment
   (d/close conn))

@@ -45,13 +45,10 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (the-history-of-space-rules db))
+  (the-history-of-space-rules db)
 
-(comment
-  (timeline db))
+  (timeline db)
 
-(comment
   (d/close conn))

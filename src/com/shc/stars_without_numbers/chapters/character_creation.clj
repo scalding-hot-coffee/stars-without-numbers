@@ -2142,94 +2142,65 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (introduction db (:character-creation-steps introductions)))
+  (introduction db (:character-creation-steps introductions))
 
-(comment
   (character-creation-steps db)
-  (:sequence/steps (character-creation-steps db)))
+  (:sequence/steps (character-creation-steps db))
 
-(comment
-  (attribute-effects-table db))
+  (attribute-effects-table db)
 
-(comment
-  (attribute-score-range "4–7"))
+  (attribute-score-range "4–7")
 
-(comment
-  (attribute-modifier-table db))
+  (attribute-modifier-table db)
 
-(comment
-  (skill-level-table db))
+  (skill-level-table db)
 
-(comment
-  (skills db))
+  (skills db)
 
-(comment
-  (psychic-skills db))
+  (psychic-skills db)
 
-(comment
-  (background-table db))
+  (background-table db)
 
-(comment
-  (attribute-growth-rules db))
+  (attribute-growth-rules db)
 
-(comment
-  (quick-skill-actions ["Shoot or Trade-0" "Pilot-0"]))
+  (quick-skill-actions ["Shoot or Trade-0" "Pilot-0"])
 
-(comment
-  (background-details db))
+  (background-details db)
 
-(comment
-  (combat-skill-names (attribute-growth-rules db)))
+  (combat-skill-names (attribute-growth-rules db))
 
-(comment
-  (class-abilities db))
+  (class-abilities db)
 
-(comment
-  (partial-classes db))
+  (partial-classes db)
 
-(comment
-  (classes db))
+  (classes db)
 
-(comment
-  (focus-profiles db))
+  (focus-profiles db)
 
-(comment
-  (focus-selection-rules db))
+  (focus-selection-rules db)
 
-(comment
-  (focus-benefits db))
+  (focus-benefits db)
 
-(comment
-  (foci db))
+  (foci db)
 
-(comment
-  (equipment-packages db))
+  (equipment-packages db)
 
-(comment
-  (class-and-style-table db))
+  (class-and-style-table db)
 
-(comment
-  (background-skills-table db))
+  (background-skills-table db)
 
-(comment
-  (psychic-skill-table db))
+  (psychic-skill-table db)
 
-(comment
-  (quick-focus-table db))
+  (quick-focus-table db)
 
-(comment
-  (bonus-skill-table db))
+  (bonus-skill-table db)
 
-(comment
-  (training-actions db))
+  (training-actions db)
 
-(comment
-  (character-creation-rules db))
+  (character-creation-rules db)
 
-(comment
   ;; In the published database, follow each roll to its full profile.
   (d/q '[:find ?roll ?name ?blurb ?description
          :where
@@ -2241,10 +2212,8 @@
          [?row :background/ref ?profile]
          [?profile :background/name ?name]
          [?profile :background/description ?description]]
-       db))
+       db)
 
-(comment
-  (quick-focus-choices db))
+  (quick-focus-choices db)
 
-(comment
   (d/close conn))

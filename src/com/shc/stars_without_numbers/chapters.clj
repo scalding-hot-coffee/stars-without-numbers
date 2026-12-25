@@ -389,54 +389,38 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (count (outline db)))
+  (count (outline db))
 
-(comment
-  (all-chapters db))
+  (all-chapters db)
 
-(comment
-  (titles db))
+  (titles db)
 
-(comment
-  (chapter db "Character Creation"))
+  (chapter db "Character Creation")
 
-(comment
-  (sections db "Character Creation"))
+  (sections db "Character Creation")
 
-(comment
-  (subsections db "Character Creation/Character Classes"))
+  (subsections db "Character Creation/Character Classes")
 
-(comment
-  (chapter-subsections db "Character Creation"))
+  (chapter-subsections db "Character Creation")
 
-(comment
-  (section db "Character Creation/Character Classes"))
+  (section db "Character Creation/Character Classes")
 
-(comment
-  (page-numbers db "Character Creation"))
+  (page-numbers db "Character Creation")
 
-(comment
-  (page db 9))
+  (page db 9)
 
-(comment
-  (pages db "Character Creation"))
+  (pages db "Character Creation")
 
-(comment
-  (section-pages db "Character Creation/Character Classes"))
+  (section-pages db "Character Creation/Character Classes")
 
-(comment
-  (page-layout db 9))
+  (page-layout db 9)
 
-(comment
-  (page-text db 9))
+  (page-text db 9)
 
-(comment
-  (chapter-text db "Character Creation"))
+  (chapter-text db "Character Creation")
 
-(comment
   (mapv (comp :name meta) (query-vars {}))
   (mapv (comp :name meta) (query-vars {:query/intermediate? true}))
   (mapv (comp :name meta) (query-vars {:table/kind :dice}))
@@ -445,27 +429,21 @@
   (mapv (comp :name meta) (query-vars {:query/chapter :psionics}))
 
   (into {} (for [v (query-vars {:query/chapter :psionics})]
-             [(:name (meta v)) (v db)])))
+             [(:name (meta v)) (v db)]))
 
-(comment
   (query-symbols {})
-  (mapv (juxt identity meta) (query-symbols {:query/chapter :psionics})))
+  (mapv (juxt identity meta) (query-symbols {:query/chapter :psionics}))
 
-(comment
-  (character-creation-steps db))
+  (character-creation-steps db)
 
-(comment
   (query-tables 'background-details (background-details db))
-  (query-tables 'conflict-table (conflict-table db)))
+  (query-tables 'conflict-table (conflict-table db))
 
-(comment
   (tables db)
   (tables db {:table/kind :dice})
   (tables db {:table/kind #{:lookup :reference}})
-  (tables db {:query/chapter :character-creation :table/kind :lookup}))
+  (tables db {:query/chapter :character-creation :table/kind :lookup})
 
-(comment
-  (page-tables db 9))
+  (page-tables db 9)
 
-(comment
   (d/close conn))

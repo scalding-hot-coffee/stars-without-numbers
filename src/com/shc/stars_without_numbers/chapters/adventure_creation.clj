@@ -230,43 +230,30 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (adventure-creation-rules db))
+  (adventure-creation-rules db)
 
-(comment
-  (experience-award-rules db))
+  (experience-award-rules db)
 
-(comment
-  (adventure-rewards db))
+  (adventure-rewards db)
 
-(comment
-  (problem-tables db))
+  (problem-tables db)
 
-(comment
-  (conflict-table db))
+  (conflict-table db)
 
-(comment
-  (people-tables db))
+  (people-tables db)
 
-(comment
-  (place-tables db))
+  (place-tables db)
 
-(comment
-  (hazard-table db))
+  (hazard-table db)
 
-(comment
-  (adventure-seeds db))
+  (adventure-seeds db)
 
-(comment
-  (personal-goal-rules db))
+  (personal-goal-rules db)
 
-(comment
-  (mission-award-rules db))
+  (mission-award-rules db)
 
-(comment
-  (loot-advancement-rules db))
+  (loot-advancement-rules db)
 
-(comment
   (d/close conn))

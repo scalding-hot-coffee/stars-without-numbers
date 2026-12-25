@@ -309,37 +309,26 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (game-master-resources-rules db))
+  (game-master-resources-rules db)
 
-(comment
-  (quick-trade-rules db))
+  (quick-trade-rules db)
 
-(comment
-  (name-generators db))
+  (name-generators db)
 
-(comment
-  (one-roll-tables db))
+  (one-roll-tables db)
 
-(comment
-  (salvage-rules db))
+  (salvage-rules db)
 
-(comment
-  (character-conversion-rules db))
+  (character-conversion-rules db)
 
-(comment
-  (psionic-conversion-rules db))
+  (psionic-conversion-rules db)
 
-(comment
-  (creature-conversion-rules db))
+  (creature-conversion-rules db)
 
-(comment
-  (ship-conversion-rules db))
+  (ship-conversion-rules db)
 
-(comment
-  (equipment-conversion-rules db))
+  (equipment-conversion-rules db)
 
-(comment
   (d/close conn))

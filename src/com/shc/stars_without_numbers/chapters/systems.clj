@@ -944,109 +944,74 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (systems-rules db))
+  (systems-rules db)
 
-(comment
-  (saving-throws db))
+  (saving-throws db)
 
-(comment
-  (scene-rules db))
+  (scene-rules db)
 
-(comment
-  (skill-check-rules db))
+  (skill-check-rules db)
 
-(comment
-  (aiding-a-skill-check db))
+  (aiding-a-skill-check db)
 
-(comment
-  (opposed-skill-checks db))
+  (opposed-skill-checks db)
 
-(comment
-  (initiative-rules db))
+  (initiative-rules db)
 
-(comment
-  (attack-rules db))
+  (attack-rules db)
 
-(comment
-  (forced-movement-rules db))
+  (forced-movement-rules db)
 
-(comment
-  (disarm-rules db))
+  (disarm-rules db)
 
-(comment
-  (execution-attack-rules db))
+  (execution-attack-rules db)
 
-(comment
-  (two-weapon-rules db))
+  (two-weapon-rules db)
 
-(comment
-  (injury-rules db))
+  (injury-rules db)
 
-(comment
-  (program-check-rules db))
+  (program-check-rules db)
 
-(comment
-  (attribute-improvement-rules db))
+  (attribute-improvement-rules db)
 
-(comment
-  (morale-rules db))
+  (morale-rules db)
 
-(comment
-  (falling-rules db))
+  (falling-rules db)
 
-(comment
-  (poison-rules db))
+  (poison-rules db)
 
-(comment
-  (disease-rules db))
+  (disease-rules db)
 
-(comment
-  (radiation-rules db))
+  (radiation-rules db)
 
-(comment
-  (vacuum-rules db))
+  (vacuum-rules db)
 
-(comment
-  (action-types db))
+  (action-types db)
 
-(comment
-  (combat-action-entries db))
+  (combat-action-entries db)
 
-(comment
-  (combat-action-abilities db))
+  (combat-action-abilities db)
 
-(comment
-  (combat-actions db))
+  (combat-actions db)
 
-(comment
-  (class-advancement-rules db))
+  (class-advancement-rules db)
 
-(comment
-  (focus-advancement-rules db))
+  (focus-advancement-rules db)
 
-(comment
-  (skill-check-difficulties db))
+  (skill-check-difficulties db)
 
-(comment
-  (hit-roll-modifiers db))
+  (hit-roll-modifiers db)
 
-(comment
-  (hacking-actions db))
+  (hacking-actions db)
 
-(comment
-  (hacking-modifiers db))
+  (hacking-modifiers db)
 
-(comment
-  (experience-table db))
+  (experience-table db)
 
-(comment
-  (skill-point-costs db))
+  (skill-point-costs db)
 
-(comment
-  (attribute-boost-costs db))
+  (attribute-boost-costs db)
 
-(comment
   (d/close conn))

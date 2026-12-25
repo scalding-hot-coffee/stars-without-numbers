@@ -1333,133 +1333,90 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (equipment-and-vehicles-rules db))
+  (equipment-and-vehicles-rules db)
 
-(comment
-  (encumbrance-rules db))
+  (encumbrance-rules db)
 
-(comment
-  (burst-rules db))
+  (burst-rules db)
 
-(comment
-  (suppression-rules db))
+  (suppression-rules db)
 
-(comment
-  (armor-items db))
+  (armor-items db)
 
-(comment
-  (armor-effects db))
+  (armor-effects db)
 
-(comment
-  (ranged-weapons db))
+  (ranged-weapons db)
 
-(comment
-  (weapon-descriptions (:table/rows (ranged-weapons db)) (:sections/items (equipment-and-vehicles-rules db))))
+  (weapon-descriptions (:table/rows (ranged-weapons db)) (:sections/items (equipment-and-vehicles-rules db)))
 
-(comment
-  (ranged-weapon-effects db))
+  (ranged-weapon-effects db)
 
-(comment
-  (melee-weapons db))
+  (melee-weapons db)
 
-(comment
-  (melee-weapon-effects db))
+  (melee-weapon-effects db)
 
-(comment
-  (heavy-weapons db))
+  (heavy-weapons db)
 
-(comment
-  (heavy-weapon-effects db))
+  (heavy-weapon-effects db)
 
-(comment
-  (general-equipment db))
+  (general-equipment db)
 
-(comment
-  (equipment-effects db))
+  (equipment-effects db)
 
-(comment
-  (lifestyle-costs db))
+  (lifestyle-costs db)
 
-(comment
-  (employee-wages db))
+  (employee-wages db)
 
-(comment
-  (service-costs db))
+  (service-costs db)
 
-(comment
-  (vehicles db))
+  (vehicles db)
 
-(comment
-  (drones db))
+  (drones db)
 
-(comment
-  (drone-fittings db))
+  (drone-fittings db)
 
-(comment
-  (cyberware db))
+  (cyberware db)
 
-(comment
-  (vehicle-combat-rules db))
+  (vehicle-combat-rules db)
 
-(comment
-  (vehicle-mounts db))
+  (vehicle-mounts db)
 
-(comment
-  (drone-ranges db))
+  (drone-ranges db)
 
-(comment
-  (drone-combat-rules db))
+  (drone-combat-rules db)
 
-(comment
-  (drone-repair-rules db))
+  (drone-repair-rules db)
 
-(comment
-  (drone-fitting-effects db))
+  (drone-fitting-effects db)
 
-(comment
-  (cyberware-profiles db))
+  (cyberware-profiles db)
 
-(comment
-  (cyberware-abilities db))
+  (cyberware-abilities db)
 
-(comment
-  (cyberware-effects db))
+  (cyberware-effects db)
 
-(comment
-  (grenade-rules db))
+  (grenade-rules db)
 
-(comment
-  (shotgun-slug-rules db))
+  (shotgun-slug-rules db)
 
-(comment
-  (sniper-rifle-rules db))
+  (sniper-rifle-rules db)
 
-(comment
-  (energy-weapon-rules db))
+  (energy-weapon-rules db)
 
-(comment
-  (shock-rules db))
+  (shock-rules db)
 
-(comment
-  (other-melee-rules db))
+  (other-melee-rules db)
 
-(comment
-  (equipment-mod-profiles db))
+  (equipment-mod-profiles db)
 
-(comment
-  (equipment-mod-abilities db))
+  (equipment-mod-abilities db)
 
-(comment
-  (equipment-mods db))
+  (equipment-mods db)
 
-(comment
-  (pharmaceutical-effects db))
+  (pharmaceutical-effects db)
 
-(comment
-  (equipment-mod-limits db))
+  (equipment-mod-limits db)
 
-(comment
   (d/close conn))

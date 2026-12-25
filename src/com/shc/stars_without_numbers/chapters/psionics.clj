@@ -1279,46 +1279,32 @@
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
+    (def db (d/db conn)))
 
-(comment
-  (disciplines db))
+  (disciplines db)
 
-(comment
-  (core-techniques db))
+  (core-techniques db)
 
-(comment
-  (techniques db))
+  (techniques db)
 
-(comment
-  (core-technique-levels db))
+  (core-technique-levels db)
 
-(comment
-  (matched-label "action" #"(On Turn|Main) action" "As an On Turn action"))
+  (matched-label "action" #"(On Turn|Main) action" "As an On Turn action")
 
-(comment
-  (technique-effects db))
+  (technique-effects db)
 
-(comment
-  (psionic-abilities db))
+  (psionic-abilities db)
 
-(comment
-  (torching-table db))
+  (torching-table db)
 
-(comment
-  (torching-actions db))
+  (torching-actions db)
 
-(comment
-  (psionics-rules db))
+  (psionics-rules db)
 
-(comment
-  (psionic-training-rules db))
+  (psionic-training-rules db)
 
-(comment
-  (effort-rules db))
+  (effort-rules db)
 
-(comment
-  (system-strain-rules db))
+  (system-strain-rules db)
 
-(comment
   (d/close conn))
