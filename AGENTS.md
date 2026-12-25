@@ -555,3 +555,23 @@ a cross-chapter exception against the same rule after reopening the DB.
   Treat a possible choice separately from a grant or a campaign event.
 - Keep conflicting printed claims visible. Check both the stated value and
   the computed outcome, and leave adjudication to the consuming application.
+
+## Layer 2 character creation
+
+- Put reusable gameplay queries under `gameplay.<chapter>`. Discover them
+  through `gameplay/query-vars` or `gameplay/query-symbols` using
+  `:query/chapter` and `:query/step`. Keep them out of `chapters`.
+  Each function takes `[db character]`. Use `{}` before any selections.
+- The database supplies the game facts. The second argument supplies the
+  choices made so far. Keep those values in EDN. For example,
+  `{:character/background :background/pilot :character/skills {:skill/fix 0}}`.
+  Use a set of idents for `:character/partial-classes`. Verify an allowed
+  edge from the full class before granting a partial's benefits.
+- When a gameplay query needs a fact still in prose, derive it at extraction
+  time. For example, step one owns the roll order, fixed array, and optional
+  replacement. The modifier table owns the score intervals. Keep rolled and
+  freely assigned scores distinct.
+- Test complete and incomplete characters against a reopened publication.
+  Exercise both sides of restrictions. A Psychic gets the ordinary focus
+  allowance even with no additional class focus. Missing choices must not
+  silently produce new grants.

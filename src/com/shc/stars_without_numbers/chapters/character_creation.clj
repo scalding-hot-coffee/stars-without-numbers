@@ -42,7 +42,7 @@
   [db]
   (let [steps
         (->> (d/q '[:find ?step ?entry
-                    :in $ ?section-title ?marker?
+                    :in $ ?section-title ?marker? ?generation ?attributes ?scores
                     :where
                     ;; Follow the outline action to its named destination.
                     [(q [:find ?name .
@@ -153,12 +153,26 @@
                     ;; Decode punctuation from the book's font encoding.
                     [(clojure.string/escape ?trimmed {\™ "’" \Š "—" \ﬁ "“" \ﬂ "”"}) ?description]
                     [(hash-map :step/number ?step :step/description ?description) ?item]
-                    (or-join [?item ?description ?entry]
+                    (or-join [?step ?item ?description ?generation ?attributes ?scores ?entry]
+                      (and [(= ?step 1)]
+                           [(re-find ?generation ?description) [_ ?names ?die ?array ?replacement]]
+                           [(?attributes ?names) ?order]
+                           [(?scores ?array) ?values]
+                           [(= (count ?order) (count ?values))]
+                           [(assoc ?item :generation/roll ?die :generation/roll-order ?order
+                                   :generation/array ?values :generation/replacement (parse-long ?replacement)
+                                   :generation/array-any-order? true :generation/optional-replacements 1) ?entry])
                       (and [(clojure.string/includes? ?description "hobby expertise")]
                            [(assoc ?item :step/selection :swn.rule/hobby-skill) ?entry])
-                      (and [(not (clojure.string/includes? ?description "hobby expertise"))]
+                      (and [(not= ?step 1)]
+                           [(not (clojure.string/includes? ?description "hobby expertise"))]
                            [(identity ?item) ?entry]))]
-                  db "Summary of Character Creation" #(boolean (re-matches #"\d+\." %)))
+                  db "Summary of Character Creation" #(boolean (re-matches #"\d+\." %))
+                  #"using (.*?)\. .*?Roll (\d+d\d+) .*?in order, or use an array of (.*?) assigned as you wish\. If you randomly roll your scores you may then pick one attribute to change to a score of (\d+)"
+                  (fn [names]
+                    (mapv #(hash-map :score/attribute (label-ident "attribute" %))
+                          (str/split names #", (?:and )?")))
+                  (fn [scores] (mapv parse-long (re-seq #"\d+" scores))))
              (into (sorted-map))
              vals
              vec)]

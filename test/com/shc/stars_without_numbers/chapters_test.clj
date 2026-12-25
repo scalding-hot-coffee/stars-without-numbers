@@ -8,6 +8,7 @@
             [com.shc.stars-without-numbers.chapters.character-creation :as character]
             [com.shc.stars-without-numbers.db :as db]
             [com.shc.stars-without-numbers.game-questions-test :as questions]
+            [com.shc.stars-without-numbers.gameplay-test :as gameplay]
             [com.shc.stars-without-numbers.hazard-rules-test :as hazards]
             [com.shc.stars-without-numbers.psionic-abilities-test :as psionics]
             [datalevin.core :as d]))
@@ -129,7 +130,13 @@
             (is (= [[9 :swn.rule/hobby-skill]]
                    (for [step steps :when (:step/selection step)]
                      [(:step/number step) (:step/selection step)])))
-            (is (every? #(= #{:step/number :step/description} (set (keys (dissoc % :step/selection)))) steps))
+            (is (every? #(= #{:step/number :step/description} (set (keys (dissoc % :step/selection)))) (rest steps)))
+            (is (= ["3d6" [14 12 11 10 9 7] 14 1 true]
+                   ((juxt :generation/roll :generation/array :generation/replacement
+                          :generation/optional-replacements :generation/array-any-order?) (first steps))))
+            (is (= [:attribute/strength :attribute/dexterity :attribute/constitution
+                    :attribute/intelligence :attribute/wisdom :attribute/charisma]
+                   (mapv :score/attribute (:generation/roll-order (first steps)))))
             (is (str/ends-with? (:step/description (nth steps 10)) "being defeated.")))
           (doseq [[key n] {'backgrounds 20 'classes 4 'foci 25 'equipment-packages 10}]
             (is (= n (count (:collection/items (results key)))) (str key)))
@@ -1102,6 +1109,7 @@
                                     [?shock :db/ident ?shock-id]
                                     [?shock :shock/minimum-hit-damage? true]] db))))
                     (questions/check-game db)
+                    (gameplay/check-character-creation db)
                     (psionics/check-game db)
                     (hazards/check-game db)
                     (testing "Intermediate mechanics stay out of the edition"
@@ -1159,7 +1167,7 @@
                                              db edge))) (str edge)))
                       (doseq [[attribute expected] {:discipline/rule 3 :section/rule 118 :section/table 141 :section/catalog 55
                                                     :section/background 20 :section/class 7 :section/discipline 6
-                                                    :section/technique 69 :torching/table 1 :score/attribute 48
+                                                    :section/technique 69 :torching/table 1 :score/attribute 54
                                                     :section/lens 20 :section/focus 28 :section/alien-origin 11 :section/sequence 4 :section/world-tag 100 :section/action 4 :section/combat-action 15 :strain/rule 55
                                                     :row/crisis 10 :crisis/save 1 :crew/no-npc-save 1
                                                     :mishap/recheck 3 :healing/add-skill 1 :stim/unwilling-save 1
