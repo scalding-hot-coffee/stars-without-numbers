@@ -55,7 +55,7 @@
             by-var (into {} (map (juxt identity #(% snapshot))) queries)
             results (into {} (for [[v result] by-var] [(:name (meta v)) result]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 202 (count by-var)))
+          (is (= 266 (count by-var)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
@@ -101,8 +101,10 @@
                         rows (:sections/items (results name))]]
             (is (= (count rows) (count (set (map (juxt :section/page :section/index) rows)))) (str name))
             (is (every? #(and (<= start (:section/page %) end)
-                              (if-let [link (some (set (keys %)) [:section/rule :section/table :section/action :section/combat-action])]
-                                (= #{:section/page :section/index link} (set (keys %)))
+                              (if-let [link (some (set (keys %)) [:section/sequence :section/world-tag :section/catalog
+                                                                :section/rule :section/table :section/action :section/combat-action
+                                                                :section/lens :section/focus :section/alien-origin])]
+                                (= #{:section/page :section/index link} (set (keys (dissoc % :section/title))))
                                 (and (not (str/blank? (:section/title %)))
                                      (vector? (:section/paragraphs %))
                                      (seq (:section/paragraphs %))))) rows) (str name))))
@@ -187,7 +189,7 @@
             (is (= (set (keys by-id))
                    (set (concat (map :table/action rolls)
                                 (map :background/free-action backgrounds)
-                                (mapcat #(map :action/ref (:background/quick-actions %)) backgrounds)
+                                (mapcat #(map :slot/training (:background/quick-actions %)) backgrounds)
                                 (for [q '[bonus-skill-table psychic-skill-table torching-table]
                                       row (:table/rows (results q))]
                                   (:table/action row))))))
@@ -200,10 +202,10 @@
                            (if level (str name "-" level) name)))
                      (label (:table/action row)))))
             (doseq [bg (concat backgrounds (:table/rows (results 'background-skills-table)))]
-              (is (= (:background/quick-skills bg) (mapv (comp label :action/ref) (:background/quick-actions bg)))))
+              (is (= (:background/quick-skills bg) (mapv (comp label :slot/training) (:background/quick-actions bg)))))
             (doseq [bg backgrounds]
               (is (= (:background/free-skill bg) (label (:background/free-action bg))))
-              (is (some #{(:background/free-action bg)} (map :action/ref (:background/quick-actions bg)))))
+              (is (some #{(:background/free-action bg)} (map :slot/training (:background/quick-actions bg)))))
             (is (= :training/work-0 (:background/free-action (first (filter #(= "Worker" (:background/name %)) backgrounds)))))
             (is (= standard (:action/skills (by-id :training/any-skill))))
             (is (= #{:skill/stab :skill/punch :skill/shoot} (:action/skills (by-id :training/any-combat))))
@@ -219,7 +221,7 @@
                    ((juxt :action/type :action/required-level :action/level)
                     (by-id (:table/action (apply max-key :table/roll (:table/rows (results 'bonus-skill-table))))))))
             (is (= [:class/psychic :ability/psychic-bonus-skills]
-                   ((juxt :class/ref :psychic/selection)
+                   ((juxt :table/class :psychic/selection)
                             (results 'psychic-skill-table))))
             (is (= [:attribute/wisdom :attribute/wisdom :attribute/constitution :attribute/constitution
                     :attribute-group/any-stat :action/no-harm]
@@ -523,8 +525,8 @@
             (is (= skills (set (map :discipline/skill disciplines))))
             (is (= 69 (count ids)))
             (is (= (set (map :discipline/core disciplines)) (set (map :db/ident cores))))
-            (is (= (set (map :db/ident disciplines)) (set (map :technique/discipline-ref powers))
-                   (set (map :technique/discipline-ref cores))))
+            (is (= (set (map :db/ident disciplines)) (set (map :technique/discipline powers))
+                   (set (map :technique/discipline cores))))
             (is (= 30 (count levels) (count by-level)))
             (is (= 63 (count effects) (count by-id)))
             (is (= (set (map :db/ident powers)) (set (keys by-id))))
@@ -597,7 +599,7 @@
         (testing "Psionics and repeated headings"
           (is (= 6 (count (:collection/items (results 'disciplines))) (count (:collection/items (results 'core-techniques)))))
           (is (= 63 (count (:collection/items (results 'techniques)))))
-          (is (not-any? :technique/discipline (:collection/items (results 'techniques))))
+          (is (every? (comp qualified-keyword? :technique/discipline) (:collection/items (results 'techniques))))
           (is (not-any? :discipline/core-technique (:collection/items (results 'disciplines))))
           (is (every? #(= (range 5) (keys (:technique/levels %))) (:collection/items (results 'core-techniques))))
           (let [sections (:sections/items (results 'psionics-rules))
@@ -666,6 +668,7 @@
                     [ranged-weapons ranged-weapon-effects :row/weapon]
                     [heavy-weapons heavy-weapon-effects :row/weapon]
                     [armor-items armor-effects :row/armor]
+                    [vehicles vehicle-effects :row/vehicle]
                     [drones drone-ranges :row/drone]
                     [cyberware cyberware-effects :row/cyberware]
                     [drone-fittings drone-fitting-effects :row/drone-fitting]
@@ -694,13 +697,15 @@
                 ranged (items 'ranged-weapon-effects)
                 assets (items 'asset-combat)]
             (is (= #{"Musket" "Crude Pistol"}
-                   (set (map :weapon/name (filter #(= 2 (:reload/main-actions %)) ranged)))))
-            (is (every? #(= (:weapon/burst? %) (str/ends-with? (:weapon/damage %) "*")) ranged))
+                   (let [families (into {} (map (juxt :db/ident identity)) (items 'weapon-families))]
+                     (set (for [w ranged :when (= 2 (:reload/main-actions (families (:weapon/family w))))]
+                            (:weapon/name w))))))
+            (is (every? #(= (boolean (:burst/rule %)) (str/ends-with? (:weapon/damage %) "*")) ranged))
             (is (= 3 (:burst/rounds (results 'burst-rules))))
-            (is (= [10 7 5] ((juxt :encumbrance/normal-meters :encumbrance/light-meters
+            (is (= [:action/move 7 5] ((juxt :encumbrance/move :encumbrance/light-meters
                                    :encumbrance/heavy-meters) (results 'encumbrance-rules))))
             (is (= :save/evasion (:suppression/save (results 'suppression-rules))))
-            (is (= 3 (count (filter :weapon/suppress? (items 'heavy-weapon-effects)))))
+            (is (= 3 (count (filter :suppression/rule (items 'heavy-weapon-effects)))))
             (is (= [1 15] (some #(when (= "Small advanced weapon" (:weapon/name %))
                                    ((juxt :shock/damage :shock/maximum-ac) %)) (items 'melee-weapon-effects))))
             (is (= 1500 (apply max (map :crew/maximum (items 'hull-crew)))))
@@ -757,7 +762,7 @@
             (is (not (str/includes? (:cyberware/description (implants :cyberware/body-sculpting)) "Cost Strain")))
             (is (= [2 1] ((juxt :strain/per-reroll :reroll/maximum) (grants :ability/cyberware-twitchlock-actuators-reroll))))
             (is (= :action/move (:ability/action (grants :ability/cyberware-drone-control-link-command))))
-            (is (= :action/main (:drone/action (results 'drone-combat-rules))))
+            (is (= :action/main (:drone/command-action (results 'drone-piloting-rules))))
             (is (contains? fittings (:mount/requires (fittings :drone-fitting/weapon-fitting))))
             (is (= #{2 3 4 5 6} (set (keep :drive/rating ships))))
             (is (= 2 (count (filter :bay/ships ships))))))
@@ -790,16 +795,16 @@
                           [(get ?required :ship-action/command-points) ?b]
                           [(+ ?a ?b) ?total]]
                         actions actions)))
-            (is (= (set (map :table/name (:table/tables (results 'world-generation-tables))))
-                   (set (:world/table-order (results 'primary-world-rules)))))
+            (is (= (set (map :db/ident (:table/tables (results 'world-generation-tables))))
+                   (set (map :world/table (:world/table-order (results 'primary-world-rules))))))
             (is (= 5000 (:loot/credits-for-second-level (results 'loot-advancement-rules))))
-            (is (= 12 (count (set (map (juxt :table/roll :interval/field) intervals)))))
+            (is (= 9 (count (set (map :db/ident intervals)))))
             (is (= 1 (count (filter :interval/instant? intervals))))
             (is (= 9 (:hazard/typical-difficulty (results 'creature-poison-rules))))
             (is (= 9 (count (items 'faction-actions))))
             (is (= #{:attack/damage :counter/damage} (some :attack/tie (items 'faction-actions))))
             (is (= (set (map :db/ident (filter :attack/special? (items 'asset-combat))))
-                   (set (map :asset/ref attacks))))
+                   (set (map :attack/asset attacks))))
             (is (= 5 (some :attack/gain-credits attacks)))
             (is (= 2 (:maintenance/consecutive-misses-to-lose (results 'faction-turn-rules))))
             (is (= [:rounding/up :rounding/down]
@@ -817,10 +822,10 @@
                   slots (mapcat :row/focus-choices rows)]
               (is (= 30 (count choices)))
               (is (= 84 (count slots)))
-              (is (= (set (map :db/ident choices)) (set (map :focus-choice/ref slots))))
+              (is (= (set (map :db/ident choices)) (set (map :slot/focus-choice slots))))
               (is (every? #(= #{:table/roll :row/focus-choices} (set (keys %))) rows))
               (doseq [table tables]
-                (is (every? #(= (if (= :class/psychic (:class/ref table)) 1 2)
+                (is (every? #(= (if (= :class/psychic (:table/class table)) 1 2)
                                 (count (:row/focus-choices %)))
                             (:table/rows table)))))
             (is (= :focus/close-combatant (some #(when (= "Close Combat" (:focus-choice/label %))
@@ -837,7 +842,7 @@
             (is (= 9 (count (items 'ship-defense-effects))))
             (is (= 10 (count (items 'ship-crisis-effects))))
             (is (= 7 (count (items 'spike-drill-outcomes))))
-            (is (= 2 (count (set (keep #(when (= 16 (:table/roll %)) (:table/action %))
+            (is (= 2 (count (set (keep #(when (= 16 (:table/roll %)) (:row/mishap %))
                                       (:table/rows (results 'spike-drill-mishaps)))))))
             (is (every? :damage/dice (items 'melee-weapon-effects)))
             (is (= (set (range 5)) (set (map :skill/level (:table/rows (results 'skill-level-table))))))))
@@ -879,9 +884,37 @@
                 (try
                   (let [db (d/db game)]
                     (is (= (count records) (count (d/datoms db :ave :resource/query))))
-                    (is (= 1269 (count (d/datoms db :ave :db/ident))))
+                    (is (= 1605 (count (d/datoms db :ave :db/ident))))
                     (is (= (set (ch/query-symbols {}))
                            (set (d/q '[:find [?q ...] :where [_ :resource/query ?q]] db))))
+                    (testing "Primary world generation preserves the order of the five linked tables"
+                      (is (= [[0 :swn.table/atmosphere] [1 :swn.table/temperature]
+                              [2 :swn.table/biosphere] [3 :swn.table/population]
+                              [4 :swn.table/tech-level]]
+                             (sort-by first
+                               (d/q '[:find ?position ?id
+                                      :where
+                                      [?rule :db/ident :swn.rule/primary-world]
+                                      [?rule :world/table-order ?entry]
+                                      [?entry :schema/index ?position]
+                                      [?entry :world/table ?table]
+                                      [?table :db/ident ?id]
+                                      [?table :table/rows _]] db)))))
+                    (testing "Credits and technology levels are reachable from printed placements"
+                      (is (= #{[61 100]}
+                             (d/q '[:find ?page ?chips :where
+                                    [?s :section/page ?page]
+                                    [?s :section/rule ?money]
+                                    [?money :credits/chips-per-item ?chips]
+                                    [?money :encumbrance/rule ?encumbrance]
+                                    [?encumbrance :db/ident :swn.rule/encumbrance]] db)))
+                      (is (= (set (map #(keyword "technology" (str "tl" %)) (range 7)))
+                             (set (d/q '[:find [?id ...] :where
+                                         [?s :section/page 63]
+                                         [?s :section/catalog ?catalog]
+                                         [?catalog :collection/items ?items]
+                                         [?items :schema/items ?item]
+                                         [?item :db/ident ?id]] db)))))
                     (testing "Both background tables point to the same twenty profiles"
                       (let [rows (d/q '[:find ?roll ?name ?short ?long ?free
                                         :where
@@ -897,7 +930,7 @@
                                         [?action :db/ident ?free]
                                         [?quick :row/background ?bg]
                                         [?quick :background/quick-actions ?item]
-                                        [?item :action/ref ?action]] db)]
+                                        [?item :slot/training ?action]] db)]
                         (is (= 20 (count rows) (count (set (map second rows)))))
                         (is (= (range 1 21) (sort (map first rows))))
                         (is (every? (fn [[_ _ short long]] (< 0 (count short) (count long))) rows))))
@@ -910,17 +943,17 @@
                                              (and [?parent :row/background ?bg]
                                                   [?bg :db/ident ?name]))
                                            [?slot :schema/index ?i]
-                                           [?slot :action/ref ?action]
+                                           [?slot :slot/training ?action]
                                            [?action :db/ident ?ident]] db)
                             profiles (:collection/items (results 'backgrounds))]
                         (is (= 120 (count entries)))
                         (is (= (frequencies (for [bg (concat profiles (:table/rows (results 'background-skills-table)))
                                                   [i a] (map-indexed vector (:background/quick-actions bg))]
-                                              [(or (:db/ident bg) (:row/background bg)) i (:action/ref a)]))
+                                              [(or (:db/ident bg) (:row/background bg)) i (:slot/training a)]))
                                (frequencies (map rest entries))))
                         (doseq [bg profiles]
                           (is (= 1 (count (filter #{(:background/free-action bg)}
-                                                  (map :action/ref (:background/quick-actions bg)))))))))
+                                                  (map :slot/training (:background/quick-actions bg)))))))))
                     (testing "A named skill and its training action lead to the same definition"
                       (is (= 25 (count (d/q '[:find ?row
                                               :where
@@ -933,7 +966,7 @@
                              (d/q '[:find ?picks ?level ?technique
                                     :where
                                     [?table :psychic/selection ?grant]
-                                    [?table :class/ref ?class]
+                                    [?table :table/class ?class]
                                     [?class :class/abilities ?grant]
                                     [?grant :psychic/skill-picks ?picks]
                                     [?grant :psychic/repeat-level ?level]
@@ -945,7 +978,7 @@
                                     [?package :db/ident :equipment-package/soldier]
                                     [?package :equipment-package/credits ?credits]
                                     [?package :equipment-package/items ?weapon]
-                                    [?weapon :item/ref ?rifle]
+                                    [?weapon :item/definition ?rifle]
                                     [?rifle :db/ident :weapon/combat-rifle]
                                     [?rifle :damage/dice ?damage]
                                     [?rifle :magazine/rounds ?capacity]
@@ -953,7 +986,7 @@
                                     [?ammo :item/unit :unit/round]
                                     [?ammo :item/count ?rounds]
                                     [?package :equipment-package/items ?pack]
-                                    [?pack :item/ref ?backpack]
+                                    [?pack :item/definition ?backpack]
                                     [?pack :item/tl ?tl]
                                     [?backpack :db/ident :equipment/backpack]
                                     [?backpack :equipment/variants ?variants]
@@ -966,7 +999,7 @@
                                   :where
                                   [?p :db/ident :equipment-package/soldier]
                                   [?p :equipment-package/items ?item]
-                                  [?item :item/ref ?device]
+                                  [?item :item/definition ?device]
                                   [?device :db/ident :equipment/compad]
                                   [?device :section/page 71]
                                   [?device :equipment/description ?text]] db)
@@ -983,12 +1016,12 @@
                     (testing "Rows and selections join to canonical definitions"
                       (doseq [[edge field n] [[:row/weapon :weapon/name 42]
                                               [:row/asset :asset/hp 75]
-                                              [:focus-choice/ref :focus-choice/focus 84]
+                                              [:slot/focus-choice :focus-choice/focus 84]
                                               [:row/class :class/name 8]
                                               [:row/npc :npc/name 34]
                                               [:row/crisis :crisis/description 10]
-                                              [:vehicle/ref :vehicle/speed 7]
-                                              [:asset/ref :asset/hp 5]]]
+                                              [:mount/vehicle :vehicle/speed 7]
+                                              [:attack/asset :asset/hp 5]]]
                         (is (= n (count (d/q '[:find ?owner ?target
                                                :in $ ?edge ?field
                                                :where
@@ -1001,7 +1034,7 @@
                                     :where
                                     [?row :row/focus-choices ?slot]
                                     [?slot :schema/index _]
-                                    [?slot :focus-choice/ref ?choice]
+                                    [?slot :slot/focus-choice ?choice]
                                     [?choice :focus-choice/label "Specialist/Entertain"]
                                     [?choice :focus-choice/focus ?focus]
                                     [?focus :db/ident ?focus-id]
@@ -1094,7 +1127,8 @@
                         (is (= n (count (d/q '[:find ?grant :in $ ?edge :where
                                                [?grant ?edge ?owner] [?owner :db/ident _]]
                                              db edge))) (str edge)))
-                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 28 :section/table 9 :section/action 4 :section/combat-action 15 :strain/rule 53
+                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 114 :section/table 127 :section/catalog 44
+                                                    :section/lens 20 :section/focus 3 :section/alien-origin 11 :section/sequence 2 :section/world-tag 100 :section/action 4 :section/combat-action 15 :strain/rule 55
                                                     :row/crisis 10 :crisis/save 1 :crew/no-npc-save 1
                                                     :mishap/recheck 3 :healing/add-skill 1 :stim/unwilling-save 1
                                                     :purchase/granted-asset 1 :attack/during 1 :homeworld/inherits 1}]
@@ -1139,7 +1173,7 @@
                                   [?a :ability/order ?order]
                                   [?a :ability/type ?type]
                                   [?a :ability/uses-per-scene 1]] db)))
-                    (is (= 329 (count (d/q '[:find ?row :where
+                    (is (= 312 (count (d/q '[:find ?row :where
                                               [?row :table/action ?a] [?a :db/ident _]] db))))
                     (is (= #{["Sniper" 1] ["Gunslinger" 1] ["Close Combatant" 3]}
                            (set (d/q '[:find ?name (count ?option)
@@ -1171,8 +1205,15 @@
         (testing "Game resources and dice"
           (is (= 100 (count (:collection/items (results 'world-tags)))))
           (is (= 2 (count (filter #(= 2665 (:event/year %)) (:sequence/events (results 'timeline))))))
-          (is (vector? (:sequence/events (results 'timeline))))
-          (is (= {:dice 26 :lookup 15 :reference 19}
+          (let [events (:sequence/events (results 'timeline))
+                sections (:sections/items (results 'the-history-of-space-rules))]
+            (is (vector? events))
+            (is (= [121 122 123 124 125 126 127] (sort (set (map :section/page sections)))))
+            (is (= {126 16 127 15} (frequencies (map :section/page events))))
+            (is (apply <= (map :event/year events)))
+            (is (= [(:db/ident (results 'timeline)) (:db/ident (results 'timeline))]
+                   (keep :section/sequence sections))))
+          (is (= {:dice 26 :lookup 16 :reference 19}
                  (frequencies (map (comp :table/kind meta) (ch/query-vars {:query/kind :table})))))
           (is (= #{'skills 'psychic-skills}
                  (set (map (comp :name meta)
@@ -1181,7 +1222,7 @@
                              :let [n (:name (meta v))]
                              t (ch/query-tables n (results n))]
                          t)]
-            (is (= {:dice 187 :lookup 16 :reference 25} (frequencies (map :table/kind tables))))
+            (is (= {:dice 187 :lookup 17 :reference 25} (frequencies (map :table/kind tables))))
             (is (= 40 (count (filter :background/name tables))))
             (is (= 48 (count (filter :table/parent tables)))))
           (doseq [v queries
@@ -1214,18 +1255,19 @@
             (is (= ["Pharmaceuticals" "Cost/Dose" "Enc." "TL"] (:table/columns drugs)))
             (is (= 9 (count (:table/rows drugs)))))
           (is (= ["Employee" "Wage/day"] (:table/columns (results 'employee-wages))))
-          (is (= 7 (:spike-drill/base-difficulty (results 'spike-drill-modifiers))))
           (is (= 8 (count (:table/rows (results 'spike-drill-modifiers)))))
           (is (some #(str/includes? % "burst mode") (:table/notes (results 'ranged-weapons))))
           (is (some #(str/includes? % "suppress") (:table/notes (results 'heavy-weapons))))
           (is (= 2 (count (:table/notes (results 'ship-fittings)))))
           (is (= 1 (count (:table/notes (results 'employee-wages)))))
-          (is (every? #(= 2 (count (:table/notes %))) (:table/tables (results 'general-equipment))))
+          (is (= 3 (:packing/items-per-slot (results 'general-equipment))))
           (is (= 2 (count (:table/notes (results 'ship-defenses)))))
           (is (= "Hybrid of two or more types"
-                 (some #(when (and (= "Alien Body Traits" (:table/name %)) (= 6 (:table/roll %)))
-                          (:table/result %))
-                       (mapcat :table/rows (:table/tables (results 'creature-tables))))))
+                 (first (for [table (:table/tables (results 'creature-tables))
+                              :when (= "Alien Body Traits" (:table/name table))
+                              row (:table/rows table)
+                              :when (= 6 (:table/roll row))]
+                          (:table/result row)))))
           (doseq [[table definitions ref] '[[world-tag-index world-tags :row/world-tag]
                                              [ship-crises ship-crisis-effects :row/crisis]]
                   :let [rows (:table/rows (results table))
@@ -1259,20 +1301,19 @@
                     :let [[_ count-str sides] (re-matches #"(\d*)d(\d+)" die)
                           dice (or (when (seq count-str) (parse-long count-str)) 1)]]
               (is (set? rows) (str key))
-              (let [identity-keys (filter #(contains? table %)
-                                          [:table/group :name/language])]
-                (is (every? #(= (select-keys table identity-keys) (select-keys % identity-keys))
-                            rows) (str key)))
+              (is (every? #(empty? (select-keys % [:table/name :table/key :table/die
+                                                   :table/group :name/language])) rows)
+                  (str key " " (:table/name table)))
               (is (= (set (range dice (inc (* dice (parse-long sides)))))
                      (set (map :table/roll rows))) (str key " " die))))
           (doseq [key '[system-points-of-interest hazard-table conflict-table]
                   row (:table/rows (results key))]
             (is (= 2 (count (:table/tables row))))
-            (doseq [{:table/keys [die rows name]} (:table/tables row)]
+            (doseq [{:table/keys [die rows]} (:table/tables row)]
               (is (= "d10" die))
               (is (set? rows))
               (is (= (range 1 11) (sort (map :table/roll rows))))
-              (is (every? #(= name (:table/name %)) rows))))))
+              (is (not-any? :table/name rows))))))
       (finally (d/close conn)))))
 
 (deftest extraction-is-independent-of-publication
@@ -1367,3 +1408,32 @@
       (is (= #{[:crisis/fire]} (d/q '[:find ?id :where [?e :row/crisis ?r] [?r :db/ident ?id]]
                                    (d/db conn))))
       (finally (d/close conn)))))
+
+(deftest upgrade-printed-labels-to-references
+  (doseq [[field target] [[:armor/category :armor-category/combat-armor]
+                          [:technique/discipline :discipline/telekinesis]]]
+    (let [conn (d/create-conn nil {:swn/derived {:db/valueType :db.type/boolean}
+                                   field {:db/valueType :db.type/string}})
+          records [{:resource/query 'definition :db/ident target}
+                   {:resource/query 'placement field target}]]
+      (try
+        (d/transact! conn [[:db/add 1 field "Original label"]])
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Incompatible resource schema"
+                              (db/replace-resources! conn records)))
+        (is (= "Original label" (:v (first (d/datoms (d/db conn) :ave field)))))
+        (d/transact! conn [[:db/add 1 :swn/derived true]])
+        (db/replace-resources! conn records)
+        (is (= target (d/q '[:find ?id . :in $ ?field
+                             :where [?owner ?field ?entity] [?entity :db/ident ?id]]
+                           (d/db conn) field)))
+        (finally (d/close conn))))))
+
+(deftest relationship-names
+  (testing "Game attributes name the relationship without a storage suffix"
+    (is (empty? (filter #(re-find #"(?:^|-)ref$" (name %))
+                        resources/reference-attributes))))
+  (testing "Relationships to definitions are registered for publication"
+    (is (every? resources/reference-attributes
+                [:technique/discipline :armor/category :focus/bonus-skill
+                 :slot/training :slot/focus-choice :table/class :mount/vehicle
+                 :item/definition :attack/asset :faction-tag/goal]))))

@@ -28,15 +28,24 @@
           (doseq [tag tags
                   :let [groups (group-by :suggestion/category (:world-tag/suggestions tag))]]
             (is (= categories (set (keys groups))) (:world-tag/name tag))
-            (doseq [category categories
-                    :let [ordered (sort-by :suggestion/order (groups category))
-                          ;; Independent check against the three embedded commas in
-                          ;; Cold War, Local Specialty and Psionics Worship.
-                          expected (str/split (category tag)
-                                              #",(?: (?!but he’s our bastard|dangerous place|and the psychics)|$)")]]
-              (is (= (range 1 (inc (count expected))) (map :suggestion/order ordered)))
-              (is (= expected (map :suggestion/text ordered))
-                  (str (:world-tag/name tag) " " category)))))
+            (is (not-any? categories (keys tag)))
+            (doseq [group (vals groups)]
+              (is (= (range 1 (inc (count group))) (sort (map :suggestion/order group))))))
+          (let [prompts (mapcat :world-tag/suggestions tags)]
+            (is (= 2 (count (filter :suggestion/trailing-comma? prompts))))
+            (is (= 3 (count (filter #(str/includes? (:suggestion/text %) ",") prompts))))))
+        (testing "The chapter links each tag and all five tables resolve to their descriptions"
+          (let [sections (:sections/items (sector/sector-creation-rules snapshot))
+                tables (:table/tables (sector/world-generation-tables snapshot))
+                profiles (mapcat #(:collection/items (% snapshot))
+                                 [sector/atmosphere-types sector/climate-types sector/biosphere-types
+                                  sector/population-sizes sector/planetary-tech-levels])
+                rows (mapcat :table/rows tables)]
+            (is (= (set (map :db/ident tags)) (set (keep :section/world-tag sections))))
+            (is (= 35 (count profiles)))
+            (is (= 55 (count rows)))
+            (is (= (set (map :db/ident profiles)) (set (map :row/world-type rows))))
+            (is (= :technology/tl4 (:world-type/technology (first (filter :world-type/specialties? profiles)))))))
         (testing "Credit comparisons, daily rates and lump sums stay distinct"
           (let [rows (:table/rows (adventure/adventure-rewards snapshot))
                 by-type (into {} (map (juxt :reward/type identity)) rows)]
@@ -53,10 +62,10 @@
                           [(get ?row :reward/period) ?period]
                           [(get ?row :reward/credits) ?credits]]
                         rows)))
-            (doseq [[label expected] {"Oligarch’s available liquid funds" ["5 million" "5 million" 5000000 nil]
-                                      "A lot of money to an oligarch" ["1 million" "1 million" 1000000 nil]
-                                      "Ordinary worker’s maximum funds" ["1,000" 1000 1000 nil]
-                                      "Moderately-skilled short contract work" ["20 / day" "20 / day" 20 :day]}]
-              (is (= expected ((juxt :reward/printed-amount :reward/amount :reward/credits :reward/period)
+            (doseq [[label expected] {"Oligarch’s available liquid funds" ["5 million" 5000000 nil]
+                                      "A lot of money to an oligarch" ["1 million" 1000000 nil]
+                                      "Ordinary worker’s maximum funds" ["1,000" 1000 nil]
+                                      "Moderately-skilled short contract work" ["20 / day" 20 :day]}]
+              (is (= expected ((juxt :reward/printed-amount :reward/credits :reward/period)
                                (by-type label))) label)))))
       (finally (d/close conn)))))

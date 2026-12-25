@@ -96,7 +96,7 @@
                                :apportation/visited-or-visible? true :apportation/natural-carry-limit? true
                                :apportation/passengers-willing-and-touched? true
                                :apportation/abort-unsafe? true :apportation/abort-spends-action-and-effort? true) ?base]))
-             [(assoc ?base :db/ident ?id :technique/discipline-ref ?ref
+             [(assoc ?base :db/ident ?id :technique/discipline ?ref
                         :technique/name ?name
                         :technique/description ?description :technique/levels ?levels
                         :section/page ?page) ?entry]]
@@ -125,7 +125,7 @@
              [(?clean ?raw) ?description]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "technique" ?name) ?id]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "discipline" ?discipline) ?ref]
-             [(hash-map :db/ident ?id :technique/discipline-ref ?ref
+             [(hash-map :db/ident ?id :technique/discipline ?ref
                         :technique/name ?name
                         :technique/level ?level :technique/description ?description
                         :section/page ?page) ?entry]]
@@ -1145,7 +1145,7 @@
                      [_ :PDFTextStripper/getText ?text]
                      [(re-find ?table ?text) [_ ?die ?rows]]
                      [(re-seq ?row ?rows) [[_ ?range ?result]]]
-                     [(com.shc.stars-without-numbers.chapters.character-creation/attribute-score-range ?range) [?roll ...]]
+                     [(com.shc.stars-without-numbers.chapters.shared/inclusive-range ?range) [?roll ...]]
                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "torching" ?result) ?action]
                      [(hash-map :table/roll ?roll :table/action ?action :table/result ?result) ?entry]]
                    db #"(?m)^(d\d+) Torching Result\n((?:\d[^\n]+\n)+)" #"(?m)^([\d-]+) (.+)$"))))

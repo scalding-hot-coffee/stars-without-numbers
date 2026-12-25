@@ -261,17 +261,7 @@
                [(hash-map :db/ident ?id ?attribute-key ?attribute ?affects-key ?affects) ?entry]]
              db "Attributes" "Attribute" "Affects...."))))
 
-(defn attribute-score-range
-  "Inclusive score values for a single score or range. Accepts hyphen,
-   en dash and em dash; returns a vector even for a single score."
-  [text]
-  (let [[_ lower upper] (when (string? text)
-                          (re-matches #"\s*(\d+)(?:\s*[-–—]\s*(\d+))?\s*" text))
-        lower (when lower (parse-long lower))
-        upper (if upper (parse-long upper) lower)]
-    (when-not (and lower upper (<= lower upper))
-      (throw (ex-info "Invalid attribute score range" {:text text})))
-    (vec (range lower (inc upper)))))
+(def attribute-score-range #'com.shc.stars-without-numbers.chapters.shared/inclusive-range)
 
 (defn attribute-modifier-table
   "Expanded integer score/modifier rows, keyed by section title and headers."
@@ -362,7 +352,7 @@
                ;; This font's em dash reads as Š in the raw COS strings.
                [(clojure.string/join ?score-parts) ?raw-score]
                [(clojure.string/replace ?raw-score "Š" "—") ?score-text]
-               [(com.shc.stars-without-numbers.chapters.character-creation/attribute-score-range ?score-text)
+               [(com.shc.stars-without-numbers.chapters.shared/inclusive-range ?score-text)
                 [?score ...]]
                [(hash-map ?score-key ?score ?modifier-key ?modifier) ?entry]]
              db "Attributes" "Attribute Score" "Modifier" #(boolean (re-matches #"[+-]\d+" %))))))
@@ -552,7 +542,7 @@
                  [(hash-map :row/skill ?skill-id :table/roll ?roll :table/action ?action :skill/name ?name
                             :skill/level ?level :skill/description ?description) ?entry]]
                db #"(?m)^(d\d+) Psychic Skill\n((?:\d.+\n)+)" #"(?m)^(\d) (\w+)-(\d+), (.+)$"))
-         :class/ref :class/psychic
+         :table/class :class/psychic
          :psychic/selection :ability/psychic-bonus-skills))
 
 (defn- bonus-skill-table-source [db]
@@ -806,7 +796,7 @@
                      rule))))
 
 (defn quick-skill-actions [labels]
-  (mapv (fn [label] {:action/ref (label-ident "training" label)}) labels))
+  (mapv (fn [label] {:slot/training (label-ident "training" label)}) labels))
 
 (defn backgrounds
   "Backgrounds with page 9 summaries and full profiles from printed pages 10–15."
@@ -1773,14 +1763,14 @@
    "postech toolkit" :equipment/toolkit-postech})
 
 (def ^:private package-quantities
-  {"rounds ammo" {:item/ref :equipment/ammo-20-rounds :item/unit :unit/round}
-   "type a cells" {:item/ref :equipment/power-cell-type-a :item/unit :unit/cell}
-   "days rations" {:item/ref :equipment/rations-1-day :item/unit :unit/day}
-   "m rope" {:item/ref :equipment/rope-20-meters :item/unit :unit/meter :item/tl-unspecified? true}
-   "lazarus patches" {:item/ref :equipment/lazarus-patch :item/unit :unit/item}
-   "doses of lift" {:item/ref :pharmaceutical/lift :item/unit :unit/dose}
-   "units of spare parts" {:item/ref :equipment/spare-parts :item/unit :unit/unit}
-   "line shunts" {:item/ref :equipment/line-shunt :item/unit :unit/item}})
+  {"rounds ammo" {:item/definition :equipment/ammo-20-rounds :item/unit :unit/round}
+   "type a cells" {:item/definition :equipment/power-cell-type-a :item/unit :unit/cell}
+   "days rations" {:item/definition :equipment/rations-1-day :item/unit :unit/day}
+   "m rope" {:item/definition :equipment/rope-20-meters :item/unit :unit/meter :item/tl-unspecified? true}
+   "lazarus patches" {:item/definition :equipment/lazarus-patch :item/unit :unit/item}
+   "doses of lift" {:item/definition :pharmaceutical/lift :item/unit :unit/dose}
+   "units of spare parts" {:item/definition :equipment/spare-parts :item/unit :unit/unit}
+   "line shunts" {:item/definition :equipment/line-shunt :item/unit :unit/item}})
 
 (defn equipment-packages
   "Preserve position in each PDF text object, including credits in the middle of Scout."
@@ -1840,7 +1830,7 @@
                            [(clojure.string/lower-case ?title) ?key]
                            [(com.shc.stars-without-numbers.chapters.shared/label-ident ?domain ?title) ?default]
                            [(get ?names ?key ?default) ?ref]
-                           [(assoc ?stats :item/ref ?ref :item/count 1 :item/unit :unit/item) ?facts]))
+                           [(assoc ?stats :item/definition ?ref :item/count 1 :item/unit :unit/item) ?facts]))
                     [(assoc ?facts :item/label ?label :item/order ?order) ?entry]]
                    ?labels ?positions ?i ?amount ?damage ?armor ?tech ?aliases ?units) ?entries]
                [(into (sorted-map) ?entries) ?by-position]
@@ -1963,7 +1953,7 @@
   (resource #'quick-focus-table :table/tables
     (into #{}
           (map (fn [[die class style rows]]
-                 (assoc (dice-table "Class" [die rows]) :class/ref class :class/style style
+                 (assoc (dice-table "Class" [die rows]) :table/class class :class/style style
                         :table/columns ["Class" "1" "2" "3" "4" "5" "6"])))
           (d/q '[:find ?die ?class ?style (distinct ?entry)
                  :in [[?die ?class ?style ?roll ?labels]] ?slot
@@ -1971,7 +1961,7 @@
                  [(mapv ?slot ?labels) ?choices]
                  [(hash-map :table/roll ?roll :row/focus-choices ?choices) ?entry]]
                (quick-focus-rolls db)
-               (fn [label] {:focus-choice/ref (label-ident "focus-choice" label)})))))
+               (fn [label] {:slot/focus-choice (label-ident "focus-choice" label)})))))
 
 (defn bonus-skill-table
   "The last d20 outcome is an upgrade instead of a named skill."

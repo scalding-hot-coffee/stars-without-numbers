@@ -46,7 +46,7 @@
    (let [{:keys [query/book query/chapter query/pages] :as m} (meta query)]
      (merge {:resource/query (symbol query)
              :source/book book :source/chapter chapter :source/pages pages}
-            (select-keys m [:resource/kind :resource/entity :resource/name :table/kind])
+            (select-keys m [:db/ident :resource/kind :resource/entity :resource/name :table/kind])
             (when-let [title (:table/name fields)] {:resource/name title})
             fields)))
   ([query field items]
@@ -204,6 +204,18 @@
 
 ;;; Tables with a printed die and a result for each face or range.
 
+(defn inclusive-range
+  "Inclusive integers for a single number or range. Accepts hyphen,
+   en dash and em dash. Returns a vector even for a single score."
+  [text]
+  (let [[_ lower upper] (when (string? text)
+                          (re-matches #"\s*(\d+)(?:\s*[-–—]\s*(\d+))?\s*" text))
+        lower (when lower (parse-long lower))
+        upper (if upper (parse-long upper) lower)]
+    (when-not (and lower upper (<= lower upper))
+      (throw (ex-info "Invalid numeric range" {:text text})))
+    (vec (range lower (inc upper)))))
+
 (defn roll-table [db tables]
   (into #{}
         (map (fn [[die title rows]] (dice-table title [die rows])))
@@ -213,10 +225,9 @@
                [_ :PDFTextStripper/getText ?text]
                [(re-seq ?tables ?text) [[_ ?die ?title ?body]]]
                [(re-seq ?row ?body) [[_ ?range ?raw]]]
-               [(com.shc.stars-without-numbers.chapters.character-creation/attribute-score-range ?range) [?roll ...]]
+               [(com.shc.stars-without-numbers.chapters.shared/inclusive-range ?range) [?roll ...]]
                [(?clean ?raw) ?result]
-               [(hash-map :table/name ?title
-                          :table/roll ?roll :table/result ?result) ?entry]]
+               [(hash-map :table/roll ?roll :table/result ?result) ?entry]]
              db tables #"(?ms)^(\d+(?:-\d+)?) (.*?)(?=^\d+(?:-\d+)? |\z)" prose)))
 
 ;; Each independent column has its own result for the same die. Derive
@@ -249,7 +260,7 @@
                [(?slug ?label) ?field]
                [(keyword ?namespace ?field) ?key]
                [(?decode ?cell) ?result]
-               [(hash-map :table/roll ?roll :table/name ?title :table/key ?key
+               [(hash-map :table/roll ?roll
                           :table/result ?result) ?entry]]
              db page-runs page table-ns headings keyword? #(= "Behavioral Traits" %) #(not= "1" %) normalize-label
              #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))))
@@ -284,10 +295,10 @@
                       [(vector ?die2 ?key2 ?c ?d) ?second]
                       [(vector ?first ?second) [[?d10 ?header ?range ?value]]]
                       [(clojure.string/replace ?range "9-0" "9-10") ?span]
-                      [(com.shc.stars-without-numbers.chapters.character-creation/attribute-score-range ?span) [?i ...]]
+                      [(com.shc.stars-without-numbers.chapters.shared/inclusive-range ?span) [?i ...]]
                       [(?format ?value) ?outcome]
                       [(?format ?header) ?column]
-                      [(hash-map :table/name ?column :table/roll ?i
+                      [(hash-map :table/roll ?i
                                  :table/result ?outcome) ?child]]
                      ?rows ?left-die ?left ?right-die ?right ?decode) ?columns]
                  [(q [:find (distinct ?table) .
@@ -297,7 +308,7 @@
                       [(hash-map :resource/kind :table :table/kind :dice :table/name ?column
                                  :table/columns ?labels :table/die ?d10 :table/rows ?outcomes) ?table]]
                      ?columns) ?children]
-                 [(hash-map :table/name ?name :table/roll ?roll
+                 [(hash-map :table/roll ?roll
                             :table/result ?result :table/tables ?children) ?entry]]
                db page-runs page keyword? #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))]
     (dice-table title [die rows])))
@@ -334,6 +345,8 @@
   (stat-table db :lookup ["Circumstance" "Mod"]
               #"(?m)^(.+) ([+-]\d+)\h*$"
               [:hit-roll/circumstance :hit-roll/modifier])
+
+  (inclusive-range "4–7")
 
   (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)")
 

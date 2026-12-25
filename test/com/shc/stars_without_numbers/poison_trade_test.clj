@@ -12,23 +12,23 @@
         (testing "Three independent poison rolls allow every combination of the three columns"
           (let [effects (:collection/items (xeno/poison-effects snapshot))
                 intervals (:collection/items (xeno/poison-intervals snapshot))
+                rows (:table/rows (xeno/poison-table snapshot))
+                by-id (into {} (map (juxt :db/ident identity)) effects)
                 outcomes (d/q '[:find ?effect ?onset ?duration
-                                :in [?effect ...] [?onset ...] [?duration ...]
+                                :in [?a ...] [?b ...] [?c ...]
                                 :where
-                                [(get ?onset :interval/field) ?start]
-                                [(= ?start :poison/onset)]
-                                [(get ?duration :interval/field) ?end]
-                                [(= ?end :poison/duration)]]
-                              effects intervals intervals)]
+                                [(get ?a :row/poison-effect) ?effect]
+                                [(get ?b :row/onset) ?onset]
+                                [(get ?c :row/duration) ?duration]]
+                              rows rows rows)]
             (is (= 3 (:poison/independent-rolls (xeno/creature-poison-rules snapshot))))
-            (is (= 12 (count intervals)))
+            (is (= 9 (count intervals)))
             (is (= 216 (count outcomes)))
             (is (= [:poison/death :poison/paralysis :poison/damage :poison/convulsions
                     :poison/blindness :poison/hallucinations]
-                   (map :poison/type (sort-by :table/roll effects))))
-            (is (= (set (map #(select-keys % [:table/roll :poison/effect])
-                             (:table/rows (xeno/poison-table snapshot))))
-                   (set (map #(select-keys % [:table/roll :poison/effect]) effects))))
+                   (map (comp :poison/type by-id :row/poison-effect) (sort-by :table/roll rows))))
+            (is (= (set (map :db/ident intervals)) (set (mapcat (juxt :row/onset :row/duration) rows))))
+            (is (every? #(= #{:table/roll :row/poison-effect :row/onset :row/duration} (set (keys %))) rows))
             (is (not-any? #(or (:poison/onset %) (:poison/duration %)) effects))
             (is (= [["1d4" :poison/onset]]
                    (map (juxt :poison/damage-dice :poison/repeat-interval)

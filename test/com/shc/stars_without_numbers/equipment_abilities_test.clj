@@ -115,3 +115,60 @@
             (is (= [1] (map :encumbrance/change (eligible flexible :item/armor false false))))
             (is (empty? (eligible flexible :item/weapon true false))))))
       (finally (d/close conn)))))
+
+(deftest augmentation-catalogs
+  (let [conn (db/connect (or (System/getenv "SWN_RULEBOOK_DIR") "data/rulebook"))]
+    (try
+      (let [snapshot (d/db conn)
+            items (fn [query] (:collection/items (query snapshot)))
+            armor (items gear/artifact-armor)
+            weapons (items gear/artifact-weaponry)
+            devices (items gear/artifact-equipment)
+            artifacts (concat armor weapons devices)
+            by-id (into {} (map (juxt :db/ident identity)) artifacts)]
+        (testing "Every named artifact has one definition, including page 88"
+          (is (= [7 15 10] (mapv count [armor weapons devices])))
+          (is (= 32 (count by-id)))
+          (is (= {87 4 88 11} (frequencies (map :section/page weapons))))
+          (is (= 8 (count (filter :strain/rule artifacts))))
+          (is (every? (comp seq :artifact/description) artifacts))
+          (is (= [:armor/storm-armor 21 2]
+                 ((juxt :artifact/base-armor :armor/base-ac :damage/reduction-per-instance)
+                  (by-id :artifact/titan-powered-armor))))
+          (is (= [1 2] ((juxt :attack/modifier :damage/bonus) (by-id :artifact/absolution-armaments))))
+          (is (nil? (:attack/modifier (by-id :artifact/convergence-weaponry))))
+          (is (= 1 (:artifact/attack-per-wielder (by-id :artifact/convergence-weaponry))))
+          (is (= [:skill/stab 2 2]
+                 ((juxt :artifact/skill :artifact/target-count-bonus :strain/per-multiple-nomination-round)
+                  (by-id :artifact/terminus-est))))
+          (is (= ["2d6+2" 1 1]
+                 ((juxt :healing/dice :strain/per-use :strain/extra-after-first-dose-in-round)
+                  (by-id :artifact/integrity-stims)))))
+        (testing "Permanent implant strain belongs to the shared rule"
+          (let [rule (gear/cyberware-rules snapshot)
+                implants (items gear/cyberware-effects)]
+            (is (= #{(:db/ident rule)} (set (map :cyberware/rule implants))))
+            (is (:strain/until-surgical-removal? rule))
+            (is (not-any? :strain/until-surgical-removal? implants))
+            (is (= 2 (count (filter :cyberware/heading implants))))
+            (is (not (str/includes? (:rule/description rule) "Adrenal Suppression Pump:")))))
+        (testing "Installing, maintaining and constructing equipment are distinct"
+          (let [installation (gear/installing-mods-rules snapshot)
+                maintenance (gear/equipment-mod-maintenance-rules snapshot)
+                building (gear/building-conventional-gear-rules snapshot)
+                limits (gear/equipment-mod-limits snapshot)
+                mods (items gear/equipment-mods)]
+            (is (= [100 25000 :skill/fix :ship-fitting/workshop]
+                   ((juxt :mod/workshop-daily-credits :mod/workshop-purchase-credits
+                          :mod/skill :mod/workshop-fitting) installation)))
+            (is (= [3 24 1 1]
+                   ((juxt :maintenance/skill-multiplier :maintenance/mod-fails-hours
+                          :maintenance/device-fails-weeks :maintenance/clear-backlog-hours) maintenance)))
+            (is (= [[:quality/jury-rigged 0] [:quality/normal nil] [:quality/mastercrafted nil]]
+                   (mapv (juxt :building/quality :mod/minimum-fix) (:building/qualities building))))
+            (is (str/includes? (:rule/description building) "less elaborate resources"))
+            (is (= #{(mapv :db/ident [installation maintenance limits])}
+                   (set (map (juxt :mod/installation :mod/maintenance :mod/limits) mods))))
+            (is (not-any? :mod/repeatable? mods))
+            (is (= 1 (:mod/installations-per-item limits))))))
+      (finally (d/close conn)))))

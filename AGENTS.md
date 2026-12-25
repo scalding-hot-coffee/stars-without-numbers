@@ -165,13 +165,29 @@ between Punch and Stab. Preserve references to both creation and advancement
 rules. Test the absence of bonus skills too, both directions of the links,
 and that ordered descriptions reproduce every printed level.
 
+## Naming relationships
+
+- Name the edge from the owner's point of view. Prefer the target ident's
+  namespace as the attribute name, as in
+  `{:technique/discipline :discipline/telekinesis}`,
+  `{:mount/vehicle :vehicle/gravtank}` and
+  `{:slot/training :training/know-0}`. Keep the role when it matters,
+  as in `{:focus/bonus-skill :skill/pilot}`. A package entry uses
+  `:item/definition` because it can point to one of four catalogs.
+- Avoid `-ref` suffixes and `/ref` attributes in game data. Register the
+  relationship in `resources/reference-attributes` and test a join through
+  the published entity. Keep Datalevin's own `:db.type/ref` unchanged.
+- Check the previous edition's schema before reusing an attribute.
+  For a printed label becoming a link, verify replacement with both
+  derived and user-owned values. Reject upgrades of user-owned values.
+
 ## Action references
 
 - Keep the PDFBox data faithful to the book. Extract resources in the subsection queries. Model reusable game rules as data in the game project. Keep game behavior out of the PDF and schema libraries.
 - Before modeling a table, inventory its distinct outcomes and check them against the printed rules. Separate descriptive text from actions. Preserve the printed label, source and every roll, including repeated outcomes. Flag ambiguous labels for review.
 - Give each distinct option a stable, namespaced `:db/ident`. Share a definition when the meaning and constraints agree. Identical wording across books can have different effects. Store behavior, parameters and eligible choices on the definition. Reference existing skills, groups and rules instead of copying them onto rows.
 - Keep character state out of extraction. Resolve choices, limits and repeat effects when applying the action. Keep joins visible in Datalog.
-- Keep `:table/result` textual. Put a keyword in `:table/action` and define the corresponding `:db/ident` once in a discoverable `:resource/entity :action` collection. Use the existing name field when a row already has one. A group of grants can have ordered references, such as `:background/quick-actions`. Use an ordered vector of maps such as `[{:action/ref :training/work-0}]` so the transaction retains both position and a real ref.
+- Keep `:table/result` textual. Put a keyword in `:table/action` and define the corresponding `:db/ident` once in a discoverable `:resource/entity :action` collection. Use the existing name field when a row already has one. A group of grants can have ordered references, such as `:background/quick-actions`. Use an ordered vector of maps such as `[{:slot/training :training/work-0}]` so the transaction retains both position and a real ref.
 - Use `label-ident` only where normalization is unique within a domain. Check for collisions, missing definitions, lost printed text, changed roll coverage and unknown choices. Only normalize labels with verified mechanics. Leave unrelated prose alone.
 
 ### SWN examples
@@ -481,3 +497,29 @@ a cross-chapter exception against the same rule after reopening the DB.
    Test the last open-ended row, such as XP for levels 11 and up. Re-run
    preparation and replacement on a copy of a previously published edition
    as well as testing first import. Field type changes can fail only on upgrade.
+
+## Reviewing a whole book
+
+- Run each chapter's queries on the same PDF snapshot and round-trip the
+  outputs through EDN. Keep dumps outside the repository. Check the values
+  against the printed pages, including continuations, sidebars, captions
+  and repeated headings. Compare payloads before and after normalization.
+  A complete count can hide a wrong join or a repeated description.
+- Start with the printed row. For example, an early spike-drill result
+  held a roll, a table name and a paragraph. The table owns the name and
+  die. The row now holds the roll and a `:row/mishap` reference. The
+  mishap owns the paragraph and its mechanics. Keep both printed matches
+  on 16. Never key a collection solely by roll unless it is unique.
+- Keep language, group and heading on the table. Use placement references
+  in the chapter index to show where a table, catalog or sequence appears.
+  Keep page-specific text that has no owner. For a repeated placement,
+  verify that following the reference returns the same definition.
+- For ordered references, use a vector of maps, for example
+  `[{:world/table :swn.table/atmosphere} {:world/table :swn.table/temperature}]`.
+  Register the inner attribute as a reference. Check the order using
+  `:schema/index` after publication. An unordered set of idents works
+  for choices whose order has no meaning.
+- Verify three different properties. Extraction must work on the PDF
+  alone, the published graph must resolve the links, and every query
+  must return equal EDN with derived data present. Also reopen a copy
+  of an older edition to catch incompatible attribute types.

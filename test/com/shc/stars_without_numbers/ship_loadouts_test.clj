@@ -18,6 +18,22 @@
             by-id (into {} (map (juxt :db/ident identity)) examples)
             installations (mapcat :ship/loadout examples)]
         (is (= [45 19 9] (mapv count [fittings weapons defenses])))
+        (testing "Catalog owners retain descriptions, prices and scaling units"
+          (is (every? :hull/description hulls))
+          (is (every? :ship-weapon/description weapons))
+          (is (every? (comp pos-int? :ship/credits) examples))
+          (is (= [500000 2500] ((juxt :ship-weapon/credits :ammo/credits-per-round)
+                                (first (filter #(= :ship-weapon/torpedo-launcher (:db/ident %)) weapons)))))
+          (is (= [0.5 true] ((juxt :fitting/base-mass :fitting/scale-mass?)
+                             (first (filter #(= :ship-fitting/workshop (:db/ident %)) fittings))))))
+        (testing "Sensors use two independent columns and printed roll 16 stays ambiguous"
+          (let [rows (:table/rows (ships/sensor-modifiers snapshot))
+                mishaps (:table/rows (ships/spike-drill-mishaps snapshot))]
+            (is (= {:observer 8 :target 6} (frequencies (map :sensor/side rows))))
+            (is (contains? rows {:sensor/side :target :sensor/modifier 2
+                                 :sensor/circumstance "Avoiding planetary population centers"}))
+            (is (= 2 (count (filter #(= 16 (:table/roll %)) mishaps))))
+            (is (every? #(= #{:table/roll :row/mishap} (set (keys %))) mishaps))))
         (is (= 73 (count catalog)))
         (is (= 10 (count examples) (count by-id)))
         (is (= 88 (count installations)))

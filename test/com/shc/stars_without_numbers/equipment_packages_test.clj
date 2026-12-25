@@ -30,24 +30,24 @@
               (is (= (range 1 (+ 2 (count items))) (keys labels)))
               (is (= (get printed name) (vals labels))))))
         (testing "Every alias resolves and each printed weapon and armor value agrees with its profile"
-          (is (= 33 (count (set (map :item/ref entries)))))
-          (doseq [{:item/keys [ref count unit tl] :as item} entries
-                  :let [definition (catalog ref)]]
-            (is (some? definition) (str ref))
+          (is (= 33 (count (set (map :item/definition entries)))))
+          (doseq [{id :item/definition :item/keys [count unit tl] :as item} entries
+                  :let [definition (catalog id)]]
+            (is (some? definition) (str id))
             (is (and (pos-int? count) (keyword? unit)))
             (is (not-any? #(contains? item %) [:damage/dice :armor/ac :armor/ac-bonus]))
             (when-let [[_ dice] (re-find #"\((\d+d\d+(?:\+\d+)?) (?:damage|dmg)\)" (:item/label item))]
-              (is (= dice (:damage/dice definition)) (str ref)))
+              (is (= dice (:damage/dice definition)) (str id)))
             (when-let [[_ score] (re-find #"\(AC (\d+)\)" (:item/label item))]
-              (is (= (parse-long score) (:armor/ac definition)) (str ref)))
+              (is (= (parse-long score) (:armor/ac definition)) (str id)))
             (when tl
-              (is (some #{tl} (map :variant/tl (:equipment/variants definition))) (str ref)))))
+              (is (some #{tl} (map :variant/tl (:equipment/variants definition))) (str id)))))
         (testing "Use the selected TL to read variant stats and leave rope technology open"
           (is (= #{[:equipment/backpack 0 5 1] [:equipment/binoculars 3 20 1]}
                  (d/q '[:find ?id ?level ?cost ?enc
                         :in [?entry ...] [?definition ...]
                         :where
-                        [(get ?entry :item/ref) ?id]
+                        [(get ?entry :item/definition) ?id]
                         [(get ?entry :item/tl) ?level]
                         [(get ?definition :db/ident) ?id]
                         [(get ?definition :equipment/variants) ?variants]
@@ -57,14 +57,14 @@
                         [(get ?variant :variant/enc) ?enc]]
                       entries definitions)))
           (is (= [[:equipment/rope-20-meters 20 :unit/meter nil]]
-                 (mapv (juxt :item/ref :item/count :item/unit :item/tl)
+                 (mapv (juxt :item/definition :item/count :item/unit :item/tl)
                        (filter :item/tl-unspecified? entries)))))
         (testing "A rifle magazine and the Soldier's supply of ammunition are independent"
           (let [soldier (by-id :equipment-package/soldier)
-                kit (into {} (map (juxt :item/ref identity)) (:equipment-package/items soldier))]
+                kit (into {} (map (juxt :item/definition identity)) (:equipment-package/items soldier))]
             (is (= 100 (:equipment-package/credits soldier)))
             (is (= [80 :unit/round] ((juxt :item/count :item/unit) (kit :equipment/ammo-20-rounds))))
             (is (= ["1d12" 30] ((juxt :damage/dice :magazine/rounds)
-                                (catalog (:item/ref (kit :weapon/combat-rifle))))))
-            (is (= 71 (:section/page (catalog (:item/ref (kit :equipment/compad)))))))))
+                                (catalog (:item/definition (kit :weapon/combat-rifle))))))
+            (is (= 71 (:section/page (catalog (:item/definition (kit :equipment/compad)))))))))
       (finally (d/close conn)))))

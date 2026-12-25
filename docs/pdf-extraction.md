@@ -168,7 +168,7 @@ lives on its effect record. Faction asset identities include category.
 Both directions of the Eugenics Cult tag and asset link are supported.
 
 The page 27 quick-focus tables preserve 84 positions across 48 rows.
-Each ordered `:row/focus-choices` slot has a `:focus-choice/ref` to one of
+Each ordered `:row/focus-choices` slot has a `:slot/focus-choice` to one of
 30 printed choices. Follow `:focus-choice/focus` and, where present,
 `:focus-choice/skill`. The parent table carries the class ref and style. Two editorial
 aliases map Close Combat to Close Combatant and Entertain to Perform. The
@@ -177,8 +177,8 @@ mappings when changing editions. The two outcomes for roll 16 on the drill
 table both remain available.
 
 The level table now uses `:skill/level` and `:skill/description`. The
-printed column name stays on the parent. Column roll rows carry the printed
-title in `:table/name` and their discriminator in `:table/key`. Faction
+printed column name stays on the parent. Read the title, group and language
+from the table. Each row carries just its roll and the outcome fields. Faction
 asset damage uses `:damage/dice` and attack checks use `:attack/dice`.
 Ship action timing uses `:ship-action/timing`. Both Slowtime Window and Alert
 use `:initiative/surprise-immunity?`. The former requires activation.
@@ -328,13 +328,17 @@ headings or chapter titles in this edition.
 - `general-equipment`, `hacking-modifiers` and `npcs` return groups
   under `:table/tables`. `name-generators` separates personal names and places per
   language. Read the base difficulty of a spike drill from
-  `:spike-drill/base-difficulty` and the eight adjustments from `:table/rows`.
+  `:check/base-difficulty` on `spike-drill-rules`. The eight adjustments
+  live in `:table/rows` on `spike-drill-modifiers`. Both outcomes on roll
+  16 use `:row/mishap` to reach the definitions in `spike-drill-outcomes`.
 - Each `:sequence/steps` entry has `:step/number` and `:step/description`.
   Both sequences are vectors. The timeline preserves source order within a year.
-- Sort `:sections/items` by `(juxt :section/page :section/index)`. Each section has a
-  `:section/title` and an ordered vector of `:section/paragraphs`. Later
-  chapters keep page continuations on their printed page. Some sections
-  include text from nearby tables. Use the dedicated table queries for rows.
+- Sort `:sections/items` by `(juxt :section/page :section/index)`.
+  Prose sections include `:section/title` and ordered `:section/paragraphs`.
+  A placement can point to a rule, table, catalog, sequence or individual
+  definition. Follow the link before reading its content. For example,
+  `:section/world-tag` leads to a single tag. Pages 126 and 127 both
+  reference the timeline. Filter its events by `:section/page` for display.
 - For `skills` and `psychic-skills`, the former heading keys
   `:character-creation/skill-list` and `:character-creation/psychic-skills`
   are now values of `:resource/key`. Both store their skill maps in
@@ -373,7 +377,7 @@ row both lead to the same Combat Rifle.
 
 For a percentile tag or ship crisis, join `:row/world-tag` or `:row/crisis`
 to its definition and read `:table/roll` from the originating row.
-Vehicle mounts use `:vehicle/ref`. Special attacks use `:asset/ref`.
+Vehicle mounts use `:mount/vehicle`. Special attacks use `:attack/asset`.
 Follow `:holding/faction` to the owner's name and tag.
 
 Use `:row/background` from either background table to reach the full profile.
@@ -389,7 +393,7 @@ Worker's Connect, Exert and Work in printed order.
          [?bg :db/ident :background/worker]
          [?bg :background/quick-actions ?slot]
          [?slot :schema/index ?i]
-         [?slot :action/ref ?grant]
+         [?slot :slot/training ?grant]
          [?grant :action/level ?level]
          [?grant :action/skills ?skill]
          [?skill :skill/name ?name]] game))
@@ -401,7 +405,7 @@ The Psychic table references its class grant through `:psychic/selection`.
 
 `equipment-packages` returns ten profiles with numeric credits and ordered
 items. Use `:item/order` and `:equipment-package/credits-order` to reconstruct
-the original list. Follow `:item/ref` to a weapon, armor, general equipment or
+the original list. Follow `:item/definition` to a weapon, armor, general equipment or
 pharmaceutical definition. The Soldier carries 80 rounds. The Combat Rifle
 holds 30. For tech choices, match `:item/tl` to `:variant/tl` in
 `:equipment/variants`. The rope's tech level is unspecified.
@@ -607,8 +611,8 @@ listed facts are available. Other conditions can still require reading the text.
 | The History of Space | Ordered events and years | Narrative context stays in the text. |
 | Sector Creation | Star placement, primary-world table order, tags and world data | The GM can reconcile conflicting tags or reroll. Route decisions remain contextual. |
 | Adventure Creation | Base awards, personal and group goals, loot thresholds, spending exclusions and rewards | The GM decides which missions merit a bonus. |
-| Xenobestiary | Combat statistics, NPC Effort, swarms, poison treatment and 12 independent timing cells | Poison effect, onset and duration use separate rolls. Pairing all three fields by row would give incorrect outcomes. |
-| Factions | Income, upkeep, nine actions and five special attacks linked to the 75-asset catalog | Asset descriptions can contain other non-attack abilities. |
+| Xenobestiary | Combat statistics, NPC Effort, swarms, poison treatment and nine intervals shared by 12 timing cells | Poison effect, onset and duration use separate rolls. Pairing all three fields by row would give incorrect outcomes. |
+| Factions | Income, upkeep, 11 goals, nine actions and five special attacks linked to the 75-asset catalog | Asset descriptions can contain other non-attack abilities. |
 | Game Master Resources | Trade, salvage guidelines, conversion rules, names and one-roll tables | Salvage rates are estimates. Skill equivalence and campaign pacing require judgment. |
 
 ### Follow a rule to its effects
@@ -645,7 +649,7 @@ The second query lists direct uses, including exceptions. Psychic Succor
 owns its target costs. Trace an upgrade via `:technique/augments` to find
 inherited costs. Synthetic Adaptation redirects payment. Cyberware profiles
 carry permanent strain, while individual grants can incur extra costs.
-`artifact-strain-effects` includes both increases and recovery effects from
+`artifact-armor`, `artifact-weaponry` and `artifact-equipment` preserve both increases and recovery effects from
 pages 88–89. A rule link alone does not tell you how much strain to add.
 
 `psionic-abilities` publishes 118 grants from the 93 printed technique
@@ -813,3 +817,48 @@ the attack's rule to the Equipment definition. For an assisted stabilization
 check, follow the option to its equipment. Page 53 describes expenditure
 on failure while page 74 describes a single patch with retries. Preserve
 both source statements and leave inventory adjudication to the caller.
+
+
+### Relationship names
+
+The field describes what the owner points to. In extracted EDN, the value
+is an ident. In Datalevin, join through that same field to the entity.
+
+| Attribute | Target |
+| --- | --- |
+| `:technique/discipline` | The discipline teaching the technique |
+| `:armor/category` | The armor category and its rules |
+| `:focus/bonus-skill` | The skill granted by the focus |
+| `:slot/training` | One ordered quick training action |
+| `:slot/focus-choice` | One ordered focus selection |
+| `:table/class` | The character class using this table |
+| `:mount/vehicle` | The vehicle with these mount slots |
+| `:item/definition` | A weapon, armor, pharmaceutical or equipment definition |
+| `:attack/asset` | The faction asset with this special attack |
+| `:faction-tag/goal` | The goal affected by the faction tag |
+
+Previously published databases retain their old data until you refresh
+the resources. The refresh can upgrade the old text fields for discipline
+and armor category only when all existing values are derived.
+
+### Follow the order of world generation
+
+Once the resources are published, join the entries on the primary-world
+rule to the tables. Retain the order of the vector when presenting them.
+
+```clojure
+(sort-by first
+  (d/q '[:find ?position ?title ?die
+         :where
+         [?rule :db/ident :swn.rule/primary-world]
+         [?rule :world/table-order ?entry]
+         [?entry :schema/index ?position]
+         [?entry :world/table ?table]
+         [?table :table/name ?title]
+         [?table :table/die ?die]] game))
+```
+
+The five rolls cover atmosphere, temperature, biosphere, population and
+technology. For the technology result, follow `:row/world-type` to the
+world type, then `:world-type/technology` to its equipment chapter definition
+when a level applies. The specialized TL4 result still points to TL4.

@@ -1,4 +1,4 @@
-# SWN chapter audit after the class and focus changes
+# SWN chapter audit
 
 The original audit covered the 165 discovered results outside Character Creation.
 The other 23 results supplied the comparison model and some reference
@@ -8,7 +8,31 @@ records and selected source passages, not a line-by-line rules verification.
 
 ## Implemented changes
 
-The revised edition has 202 published queries, two intermediate queries and 1,269 named entities.
+The revised edition has 266 published queries, two intermediate queries and 1,605 named entities.
+
+### Review by printed chapter
+
+Each query reads the PDF snapshot directly or calls another extraction query.
+The chapter counts below exclude intermediate queries. The tests compare
+results before and after publication on a copy of the source database.
+
+| Chapter | Queries | What to check |
+| --- | ---: | --- |
+| Into the Waiting Night | 1 | Both introductory headings and paragraphs on page 1. |
+| Character Creation | 24 | Class choices, focus benefits, and the two tables referencing the same backgrounds. |
+| Psionics | 12 | Skill, discipline and core technique references, shared System Strain. |
+| Systems | 37 | Printed actions, XP progression, saving throws and reusable rules. |
+| Equipment and Vehicles | 58 | All 32 artifacts, 42 weapon profiles, 24 implants and seven technology levels. |
+| Starships | 36 | Fourteen sensor modifiers and both printed outcomes of a 16 on the mishap table. |
+| The History of Space | 2 | Thirty-one events, including both entries for 2665, ordered across two pages. |
+| Sector Creation | 19 | Five ordered world tables, 100 tags and 1,636 individual suggestions. |
+| Adventure Creation | 18 | One hundred seeds, 16 rewards, independent rolls and alternative XP methods. |
+| Xenobestiary | 26 | Twenty alien lenses, three VI origins and all 216 poison combinations. |
+| Factions | 22 | Eleven goals, 75 asset descriptions and 30 holdings across eight examples. |
+| Game Master Resources | 11 | Twenty name tables and 24 one-roll tables with 2,240 results. |
+
+### Earlier review
+
 The tables below preserve the original findings and acceptance cases.
 
 | Area | Result |
@@ -94,7 +118,7 @@ that lacks an ID or one represented only by a display string.
 ```
 
 The original scan also found 120 keyword entries in ordered
-`:background/quick-actions` vectors. Each position now carries an `:action/ref`.
+`:background/quick-actions` vectors. Each position now carries a `:slot/training`.
 The scan returns no undeclared links to existing IDs. A second pass compared
 printed names within each domain. The raw tables now link to weapon, armor,
 general equipment, drone, cyberware, hull, ship component, faction asset and
