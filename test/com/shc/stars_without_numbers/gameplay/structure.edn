@@ -1,0 +1,24 @@
+{:by-chapter
+ [:find ?chapter (count-distinct ?query)
+  :where [?r :resource/query ?query] [?r :source/chapter ?chapter]]
+ :tables
+ [:find ?kind (count-distinct ?table) (count ?r)
+  :where [?table :table/kind ?kind]
+         (or-join [?table ?r]
+           (and [?table :table/rows ?xs] [?xs :schema/items ?r])
+           (and [?table :table/rows ?r] [?r :schema/index _]))]
+ :dice-tables
+ [:find ?die (count-distinct ?table) (count ?r)
+  :where [?table :table/die ?die] [?table :table/rows ?xs] [?xs :schema/items ?r] [?r :table/roll _]]
+ :dice-tables-without-rolls
+ [:find ?table ?die
+  :where [?t :table/die ?die] [?t :table/name ?table]
+         (not-join [?t] [?t :table/rows ?xs] [?xs :schema/items ?row] [?row :table/roll _])]
+ :overlapping-rolls
+ [:find ?table ?roll (count-distinct ?a)
+  :where [?t :table/name ?table] [?t :table/die _] [?t :table/rows ?xs]
+         [?xs :schema/items ?a] [?a :table/roll ?roll]
+         [?xs :schema/items ?b] [?b :table/roll ?roll] [(!= ?a ?b)]]
+ :namespaces
+ [:find ?ns (count ?ident)
+  :where [?e :db/ident ?ident] [(namespace ?ident) ?ns]]}

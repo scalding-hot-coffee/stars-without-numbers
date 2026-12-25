@@ -534,3 +534,24 @@ a cross-chapter exception against the same rule after reopening the DB.
   Maintenance score but have different failure and recovery terms. Armor
   and Armor Class affect different stages of an attack, even when the book
   uses the same skill to calculate a bonus.
+
+## Gameplay regression queries
+
+- Layer 1 reads the PDF graph. Layer 2 asks questions of the published
+  resources. Keep the second layer out of chapter discovery and extraction.
+  Run it against a reopened publication. A test should be able to answer
+  the question without calling an extractor or parsing descriptive text.
+- Keep the Datalog visible in the EDN files beside `game_questions_test.clj`
+  under `gameplay/`. Each question takes one database. For a new question,
+  record an independently checked expectation and include a concrete
+  positive or negative example when row counts alone could hide a mistake.
+- Trace the entire path from the source selection to the target. For
+  example, a quick style row points to its focus table. Bind the level on
+  that table before joining abilities. Joining by the style label and
+  assuming level one would conceal a missing edge and a missing rule.
+- Preserve printed placements separately from identity. Base of Influence
+  appears under three categories. Count three listings when asking about
+  the printed tables and one asset when asking about its shared rule.
+  Treat a possible choice separately from a grant or a campaign event.
+- Keep conflicting printed claims visible. Check both the stated value and
+  the computed outcome, and leave adjudication to the consuming application.

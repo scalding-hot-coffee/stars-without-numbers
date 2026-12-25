@@ -1,0 +1,67 @@
+{:converted-psychic-ranks
+ [:find ?id ?old ?primary ?converted ?normal-max
+  :where
+  [?rule :db/ident :swn.rule/psionic-conversion]
+  [?rule :conversion/examples ?xs]
+  [?xs :schema/items ?example]
+  [?example :conversion/skill ?skill]
+  [?skill :db/ident ?id]
+  [?example :conversion/old-rating ?old]
+  [?example :conversion/primary? ?primary]
+  [?example :skill/level ?converted]
+  [?ordinary :advancement/skill-maximum ?normal-max]]
+
+ :trade-bargaining
+ [:find ?side ?price ?skill ?buyer ?opponent ?outcome ?when ?die ?penalty ?limit
+  :where
+  [?rule :db/ident :swn.rule/quick-trade]
+  [?rule :trade/deals ?xs]
+  [?xs :schema/items ?deal]
+  [?deal :trade/type ?side]
+  [?deal :trade/price-dice ?price]
+  [?deal :trade/bargaining ?check]
+  [?check :trade/skill ?s]
+  [?s :db/ident ?skill]
+  [?check :trade/bargainer ?a]
+  [?a :db/ident ?buyer]
+  [?check :trade/opponent ?b]
+  [?b :db/ident ?opponent]
+  [?check :trade/on-failure ?outcome]
+  [?deal :trade/risk ?risk]
+  [?risk :trade/trigger ?when]
+  [?risk :trade/risk-die ?die]
+  [?risk :trade/bargaining-risk-modifier ?penalty]
+  [?risk :trade/loss-at-or-below ?limit]]
+
+ :old-melee-shock
+ [:find ?size ?damage ?maximum ?rule
+  :where
+  [?r :db/ident :swn.rule/equipment-conversion]
+  [?r :shock/rule ?s]
+  [?s :db/ident ?rule]
+  [?r :conversion/melee-shock ?xs]
+  [?xs :schema/items ?example]
+  [?example :weapon/size ?size]
+  [?example :shock/damage ?damage]
+  [?example :shock/maximum-ac ?maximum]]
+
+ :encounter-ranges
+ [:find ?table ?die ?roll ?dice ?meters
+  :where
+  [?table-id :db/ident ?table]
+  [?table-id :table/die ?die]
+  [?table-id :table/rows ?xs]
+  [?xs :schema/items ?row]
+  [?row :table/roll ?roll]
+  [?row :distance/dice ?dice]
+  [?row :distance/meters-per-point ?meters]]
+
+ :one-roll-groups
+ [:find ?group (count-distinct ?table) (count ?row)
+  :where
+  [?table :table/group ?group]
+  [?table :section/page ?page]
+  [(<= 244 ?page)]
+  [?table :table/rows ?xs]
+  [?xs :schema/items ?row]
+  [?row :table/roll _]]}

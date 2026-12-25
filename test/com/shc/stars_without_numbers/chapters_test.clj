@@ -55,7 +55,7 @@
             by-var (into {} (map (juxt identity #(% snapshot))) queries)
             results (into {} (for [[v result] by-var] [(:name (meta v)) result]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 267 (count by-var)))
+          (is (= 270 (count by-var)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
@@ -126,7 +126,10 @@
             (is (str/starts-with? (:resource/description summary) "For your convenience"))
             (is (vector? steps))
             (is (= (range 1 19) (map :step/number steps)))
-            (is (every? #(= #{:step/number :step/description} (set (keys %))) steps))
+            (is (= [[9 :swn.rule/hobby-skill]]
+                   (for [step steps :when (:step/selection step)]
+                     [(:step/number step) (:step/selection step)])))
+            (is (every? #(= #{:step/number :step/description} (set (keys (dissoc % :step/selection)))) steps))
             (is (str/ends-with? (:step/description (nth steps 10)) "being defeated.")))
           (doseq [[key n] {'backgrounds 20 'classes 4 'foci 25 'equipment-packages 10}]
             (is (= n (count (:collection/items (results key)))) (str key)))
@@ -684,8 +687,7 @@
                     [ship-weapons ship-weapon-qualities :row/ship-weapon]
                     [npcs human-combat :row/npc]
                     [robots robot-combat :row/npc]
-                    [beasts beast-combat :row/npc]
-                    [faction-assets asset-combat :row/asset]]
+                    [beasts beast-combat :row/npc]]
                   :let [table (results source)
                         rows (or (:table/rows table) (mapcat :table/rows (:table/tables table)))
                         items (:collection/items (results derived))
@@ -725,7 +727,7 @@
             (is (= 4 (apply max (map :attack/count (items 'beast-combat)))))
             (is (= 5 (count (filter :attack/special? assets))))
             (is (= 37 (count (filter :damage/dice assets))))
-            (is (= 33 (count (remove :asset/can-attack? assets))))))
+            (is (= 31 (count (remove :asset/can-attack? assets))))))
         (testing "Sector, advancement and trade parameters"
           (is (= [8 10 "1d10" 20] ((juxt :sector/columns :sector/rows :sector/stars-dice :sector/stars-bonus)
                                     (results 'star-placement-rules))))
@@ -840,8 +842,8 @@
             (is (= :skill/perform (some #(when (= "Specialist/Entertain" (:focus-choice/label %))
                                            (:focus-choice/skill %)) choices)))
             (is (= 30 (count holdings)))
-            (is (= 75 (count (set (map :db/ident assets)))))
-            (is (= 3 (count (filter #(= "Base of Influence" (:asset/name %)) assets))))
+            (is (= 73 (count (set (map :db/ident assets)))))
+            (is (= 1 (count (filter #(= "Base of Influence" (:asset/name %)) assets))))
             (is (some #(= :asset/force-gengineered-slaves (:holding/asset %)) holdings))
             (is (= 9 (count (items 'pharmaceutical-effects))))
             (is (= 12 (count (items 'equipment-mods))))
@@ -891,7 +893,7 @@
                 (try
                   (let [db (d/db game)]
                     (is (= (count records) (count (d/datoms db :ave :resource/query))))
-                    (is (= 1629 (count (d/datoms db :ave :db/ident))))
+                    (is (= 1639 (count (d/datoms db :ave :db/ident))))
                     (is (= (set (ch/query-symbols {}))
                            (set (d/q '[:find [?q ...] :where [_ :resource/query ?q]] db))))
                     (testing "Primary world generation preserves the order of the five linked tables"
@@ -978,7 +980,9 @@
                                          :where
                                          [?goal :goal/rival-only? true]
                                          [?goal :goal/destroy-category ?category]
-                                         [?asset :asset/category ?category]
+                                         (or-join [?asset ?category]
+                                           [?asset :asset/category ?category]
+                                           (and [?row :row/asset ?asset] [?row :row/category ?category]))
                                          [?asset :asset/hp _]] db)))))
                     (testing "A named skill and its training action lead to the same definition"
                       (is (= 25 (count (d/q '[:find ?row
@@ -1153,7 +1157,7 @@
                         (is (= n (count (d/q '[:find ?grant :in $ ?edge :where
                                                [?grant ?edge ?owner] [?owner :db/ident _]]
                                              db edge))) (str edge)))
-                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 115 :section/table 141 :section/catalog 55
+                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 118 :section/table 141 :section/catalog 55
                                                     :section/background 20 :section/class 7 :section/discipline 6
                                                     :section/technique 69 :torching/table 1 :score/attribute 48
                                                     :section/lens 20 :section/focus 28 :section/alien-origin 11 :section/sequence 4 :section/world-tag 100 :section/action 4 :section/combat-action 15 :strain/rule 55

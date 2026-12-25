@@ -1,0 +1,28 @@
+{:explicit-pilot-options
+ [:find ?source ?via
+  :where
+  [?s :db/ident :skill/pilot]
+  (or-join [?s ?owner ?via]
+    (and [?owner :background/free-action ?a]
+         [?a :action/skills ?s]
+         [(ground :background/free-action) ?via])
+    (and [?owner :background/quick-actions ?slot]
+         [?slot :slot/training ?a]
+         [?a :action/skills ?s]
+         [(ground :background/quick-actions) ?via])
+    (and [?owner :background/learning ?t]
+         [?t :table/rows ?rs] [?rs :schema/items ?row]
+         [?row :table/action ?a] [?a :action/skills ?s]
+         [(ground :background/learning) ?via])
+    (and [?owner :background/growth ?t]
+         [?t :table/rows ?rs] [?rs :schema/items ?row]
+         [?row :table/action ?a] [?a :action/skills ?s]
+         [(ground :background/growth) ?via])
+    (and [?owner :focus/abilities ?a]
+         [?a :ability/eligible-skills ?s]
+         [(ground :focus/abilities) ?via])
+    (and [?owner :class/abilities ?a]
+         [?a :ability/extra-skill-points-per-level _]
+         [?a :ability/eligible-skills ?s]
+         [(ground :class/abilities) ?via]))
+  [?owner :db/ident ?source]]}

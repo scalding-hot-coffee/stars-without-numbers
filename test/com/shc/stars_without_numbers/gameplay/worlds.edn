@@ -1,0 +1,216 @@
+{:rival-destruction-catalog
+ [:find ?name ?category ?asset
+  :where
+  [?goal :goal/rival-only? true]
+  [?goal :goal/destroy-category ?category]
+  [?goal :faction-goal/name ?name]
+  (or-join [?profile ?category]
+    [?profile :asset/category ?category]
+    (and [?row :row/asset ?profile] [?row :row/category ?category]))
+  [?profile :db/ident ?asset]
+  (not [?profile :asset/quality-only? true])]
+
+ :example-destruction-targets-if-rivals
+ [:find ?actor ?name ?needed ?other ?asset
+  :where
+  [?goal :goal/count-equals-rating? true]
+  [?goal :goal/rival-only? true]
+  [?goal :goal/destroy-category ?category]
+  [?goal :faction-goal/name ?name]
+  [?f :faction/name ?actor]
+  [?f ?category ?needed]
+  [?h :holding/faction ?rival]
+  [(!= ?f ?rival)]
+  [?rival :faction/name ?other]
+  [?h :holding/asset ?a]
+  (or-join [?a ?category]
+    [?a :asset/category ?category]
+    (and [?row :row/asset ?a] [?row :row/category ?category]))
+  [?a :db/ident ?asset]
+  (not [?a :asset/quality-only? true])]
+
+ :invincible-valor-targets
+ [:find ?actor ?rating ?asset ?minimum
+  :where
+  [?goal :goal/above-own-rating? true]
+  [?goal :goal/destroy-category ?category]
+  [?f :faction/name ?actor]
+  [?f ?category ?rating]
+  (or-join [?a ?category]
+    [?a :asset/category ?category]
+    (and [?row :row/asset ?a] [?row :row/category ?category]))
+  [?a :asset/rating ?minimum]
+  [(> ?minimum ?rating)]
+  [?a :db/ident ?asset]]
+
+ :inside-enemy-territory-starts-with-quality
+ [:find ?asset ?quality ?new ?foreign
+  :where
+  [?goal :goal/quality ?q]
+  [?goal :goal/new-only? ?new]
+  [?goal :goal/foreign-governments? ?foreign]
+  [?q :db/ident ?quality]
+  [?a :asset/quality ?q]
+  [?a :asset/hp _]
+  [?a :db/ident ?asset]]
+
+ :inside-enemy-territory-purchase-tag
+ [:find ?tag ?quality
+  :where
+  [?goal :goal/quality ?q]
+  [?q :db/ident ?quality]
+  [?t :asset/quality ?q]
+  [?t :purchase/starts-stealthed? true]
+  [?t :db/ident ?tag]]
+
+ :inside-enemy-territory-quality-candidates
+ [:find ?asset ?type ?cost ?minimum
+  :where
+  [?goal :goal/quality ?q]
+  [?q :asset/applies-to ?type]
+  [?q :asset/cost ?cost]
+  [?q :asset/rating ?minimum]
+  (or-join [?a ?type]
+     [?a :asset/type ?type]
+     (and [?a :asset/type-options ?opts]
+          [?opts :schema/items ?opt]
+          [?opt :schema/value ?type]))
+  [?a :db/ident ?asset]]
+
+ :inside-enemy-territory-target-count
+ [:find ?actor ?needed
+  :where
+  [?goal :goal/quality _]
+  [?goal :goal/count-rating ?category]
+  [?f :faction/name ?actor]
+  [?f ?category ?needed]]
+
+ :blood-the-enemy-catalog
+ [:find ?name ?asset
+  :where
+  [?goal :goal/damage-equals-rating-sum? true]
+  [?goal :faction-goal/name ?name]
+  [?a :asset/hp _]
+  [?a :db/ident ?asset]
+  (not [?a :asset/quality-only? true])]
+
+ :blood-the-enemy-damage
+ [:find ?actor ?damage
+  :where
+  [?goal :goal/damage-equals-rating-sum? true]
+  [?f :faction/name ?actor]
+  [?f :faction/force ?force]
+  [?f :faction/cunning ?cunning]
+  [?f :faction/wealth ?wealth]
+  [(+ ?force ?cunning ?wealth) ?damage]]
+
+ :planetary-seizure-visible-candidates
+ [:find ?name ?asset ?clearOpposition ?required ?turns ?grant
+  :where
+  [?goal :goal/action ?action]
+  [?goal :faction-goal/name ?name]
+  [?action :seize/destroy-unstealthed-opposition? ?clearOpposition]
+  [?action :seize/minimum-visible-assets ?required]
+  [?action :seize/occupation-turns ?turns]
+  [?action :seize/grants ?tag]
+  [?tag :db/ident ?grant]
+  [?a :asset/hp _]
+  [?a :db/ident ?asset]
+  (not [?a :asset/quality-only? true])]
+
+ :expand-influence-base-entries
+ [:find ?name ?asset ?limit ?costPerHP ?minimumOthers
+  :where
+  [?goal :goal/action ?action]
+  [?goal :faction-goal/name ?name]
+  [?base :base/action ?action]
+  [?action :expand/minimum-other-assets ?minimumOthers]
+  [?base :base/per-world ?limit]
+  [?base :base/cost-per-hp ?costPerHP]
+  [?a :asset/base-rule ?base]
+  [?a :db/ident ?asset]]
+
+ :adventure-one-on-world-one
+ [:find ?world ?index ?label ?order ?text
+  :where
+  [?seeds :db/ident :swn.table/adventure-seeds]
+  [?seeds :table/rows ?rows]
+  [?rows :schema/items ?row]
+  [?row :table/roll 1]
+  [?row :adventure-seed/prompts ?prompt]
+  [?prompt :schema/index ?index]
+  [?prompt :adventure-seed/label ?label]
+  [?prompt :suggestion/category ?category]
+  [?rule :world/tag-table ?tags]
+  [?tags :table/rows ?rolls]
+  [?rolls :schema/items ?roll]
+  [?roll :table/roll 1]
+  [?roll :row/world-tag ?tag]
+  [?tag :world-tag/name ?world]
+  [?tag :world-tag/suggestions ?set]
+  [?set :schema/items ?suggestion]
+  [?suggestion :suggestion/category ?category]
+  [?suggestion :suggestion/order ?order]
+  [?suggestion :suggestion/text ?text]]
+
+ :primary-world-on-seven
+ [:find ?index ?name ?die ?result
+  :where
+  [?rule :world/table-order ?slot]
+  [?slot :schema/index ?index]
+  [?slot :world/table ?table]
+  [?table :table/name ?name]
+  [?table :table/die ?die]
+  [?table :table/rows ?rows]
+  [?rows :schema/items ?row]
+  [?row :table/roll 7]
+  [?row :row/world-type ?t]
+  [?t :db/ident ?result]]
+
+ :animal-hazard-options
+ [:find ?name ?die ?roll ?text
+  :where
+  [?rule :place/hazard ?table]
+  [?table :table/rows ?rows]
+  [?rows :schema/items ?row]
+  [?row :table/roll 5]
+  [?row :table/tables ?subs]
+  [?subs :schema/items ?sub]
+  [?sub :table/name ?name]
+  [?sub :table/die ?die]
+  [?sub :table/rows ?options]
+  [?options :schema/items ?item]
+  [?item :table/roll ?roll]
+  [?item :table/result ?text]]
+
+ :armored-human-opponents
+ [:find ?name ?ac ?bonus ?save
+  :where
+  [?source :resource/query com.shc.stars-without-numbers.chapters.xenobestiary/human-combat]
+  [?source :collection/items ?items]
+  [?items :schema/items ?n]
+  [?r :row/npc ?n]
+  [?n :npc/name ?name]
+  [?n :npc/armor-class ?ac]
+  [(>= ?ac 16)]
+  [?n :attack/bonus ?bonus]
+  [?n :save/target ?save]]
+
+ :poison-independent-rolls
+ [:find ?dice ?interval ?duration
+  :where
+  [?poison :poison/table ?t]
+  [?poison :poison/independent-rolls 3]
+  [?t :table/rows ?rows]
+  [?rows :schema/items ?damage-row]
+  [?damage-row :row/poison-effect ?e]
+  [?e :poison/damage-dice ?dice]
+  [?e :poison/repeat-interval ?field]
+  [?rows :schema/items ?first]
+  [?first :table/roll 4]
+  [?first ?field ?onset]
+  [?onset :interval/text ?interval]
+  [?rows :schema/items ?second]
+  [?second :table/roll 5]
+  [?second :row/duration ?d]
+  [?d :interval/text ?duration]]}

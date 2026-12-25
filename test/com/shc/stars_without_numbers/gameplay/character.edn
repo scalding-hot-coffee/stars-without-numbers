@@ -1,0 +1,215 @@
+{
+ :rolled-background-free
+ [:find ?table ?roll ?background ?skill ?level
+  :where [?t :db/ident :swn.table/background] [?t :db/ident ?table]
+         [?t :table/rows ?rs] [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :row/background ?b] [?b :db/ident ?background]
+         [?b :background/free-action ?a] [?b :background/free-level ?level]
+         [?a :action/skills ?s] [?s :db/ident ?skill]]
+
+ :class-style-focus-abilities
+ [:find ?class-roll ?class ?style ?focus-roll ?slot ?focus ?ability
+  :where [?class-row :row/class ?c] [?class-row :table/roll ?class-roll]
+         [?class-row :class/style ?style] [?c :db/ident ?class]
+         [?class-row :row/focus-table ?t] [?t :table/class ?c]
+         [?t :table/rows ?rs] [?rs :schema/items ?r] [?r :table/roll ?focus-roll]
+         [?r :row/focus-choices ?x] [?x :schema/index ?slot] [?x :slot/focus-choice ?choice]
+         [?choice :focus-choice/focus ?f] [?f :db/ident ?focus]
+         [?f :focus/abilities ?a] [?t :focus/level ?level] [?a :ability/level ?level] [?a :db/ident ?ability]]
+
+ :repeated-psychic-roll-options
+ [:find ?roll ?skill ?level ?technique
+  :where [?t :psychic/selection ?a] [?a :psychic/free-technique-level-on-repeat ?level]
+         [?t :table/rows ?rs] [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :row/skill ?s] [?s :db/ident ?skill] [?d :discipline/skill ?s]
+         [?tech :technique/discipline ?d] [?tech :technique/level ?level]
+         [?tech :db/ident ?technique]]
+
+ :focus-advancement-overflow
+ [:find ?focus ?skill ?at-level ?points
+  :where [?f :focus/abilities ?a] [?f :db/ident ?focus]
+         [?a :ability/eligible-skills ?s] [?s :db/ident ?skill]
+         [?a :ability/advancement-rule ?u] [?u :focus-advancement/other-skill-at-level ?at-level]
+         [?u :focus-advancement/skill-points ?points]]
+
+ :psychic-training-points
+ [:find ?focus ?skill ?level ?points ?retroactive
+  :where [?f :focus/abilities ?a] [?f :db/ident ?focus]
+         [?a :psychic/same-discipline? true] [?a :ability/level ?level]
+         [?a :psychic/points-per-level ?points] [?a :psychic/retroactive? ?retroactive]
+         [?f :focus/abilities ?first] [?first :ability/eligible-skills ?s] [?s :db/ident ?skill]]
+
+ :alien-origin-choice
+ [:find ?option ?picks
+  :where [?o :origin/bonus-skill-count ?picks] [?o :db/ident ?option]]
+
+ :converted-skills
+ [:find ?skill ?old ?rule
+  :where [?r :conversion/skill ?s] [?r :conversion/old-skills ?xs]
+         [?xs :schema/items ?x] [?x :schema/value ?old]
+         [?r :db/ident ?rule] [?s :db/ident ?skill]]
+
+ :converted-disciplines
+ [:find ?skill ?old ?primary ?level
+  :where [?r :conversion/skill ?s] [?r :conversion/old-rating ?old]
+         [?r :conversion/primary? ?primary] [?r :skill/level ?level]
+         [?s :db/ident ?skill]]
+
+ :free-skill
+ [:find ?skill ?background ?level ?action
+  :where [?b :background/free-action ?a] [?b :db/ident ?background]
+         [?b :background/free-level ?level] [?a :db/ident ?action]
+         [?a :action/skills ?s] [?s :db/ident ?skill]]
+
+ :quick-skills
+ [:find ?skill ?background ?slot ?level ?action
+  :where [?b :background/quick-actions ?x] [?b :db/ident ?background]
+         [?x :schema/index ?slot] [?x :skill/level ?level] [?x :slot/training ?a]
+         [?a :db/ident ?action] [?a :action/skills ?s] [?s :db/ident ?skill]]
+
+ :quick-table-skills
+ [:find ?skill ?background ?roll ?slot ?level ?action
+  :where [?r :row/background ?b] [?b :db/ident ?background]
+         [?r :table/roll ?roll] [?r :background/quick-actions ?x]
+         [?x :schema/index ?slot] [?x :skill/level ?level] [?x :slot/training ?a]
+         [?a :db/ident ?action] [?a :action/skills ?s] [?s :db/ident ?skill]]
+
+ :background-rolls
+ [:find ?skill ?background ?table ?roll ?action
+  :where (or [?b :background/growth ?t] [?b :background/learning ?t])
+         [?b :db/ident ?background] [?t :table/name ?table]
+         [?t :table/rows ?rs] [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :table/action ?a] [?a :db/ident ?action]
+         [?a :action/skills ?s] [?s :db/ident ?skill]]
+
+ :learning-picks
+ [:find ?skill ?background ?action ?picks
+  :where [?training :training/pick-count ?picks]
+         [?training :training/pick-from ?options] [?options :schema/items ?o] [?o :schema/value :background/learning]
+         [?b :background/learning ?t] [?b :db/ident ?background]
+         [?t :table/rows ?rs] [?rs :schema/items ?r]
+         [?r :table/action ?a] [?a :db/ident ?action]
+         (not [?training :training/excluded-picks ?a])
+         [?a :action/skills ?s] [?s :db/ident ?skill]]
+
+ :skill-substitutions
+ [:find ?skill ?receipt ?below ?replacement
+  :where [?rule :training/receipts ?rs] [?rs :schema/items ?r]
+         [?r :receipt/number ?receipt] [?r :receipt/below-level ?below]
+         [?r :receipt/replacement ?a] [?a :db/ident ?replacement]
+         [?a :action/skills ?s] [?s :db/ident ?skill]]
+
+ :quick-roll-skills
+ [:find ?skill ?table ?roll ?action
+  :where [?t :table/rows ?rs] [?t :db/ident ?table]
+         [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :table/action ?a] [?a :db/ident ?action]
+         [?r :row/skill ?s] [?s :db/ident ?skill]]
+
+ :quick-upgrade
+ [:find ?table ?roll ?requires ?level
+  :where [?t :table/rows ?rs] [?t :db/ident ?table]
+         [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :table/action ?a] [?a :action/required-level ?requires] [?a :action/level ?level]]
+
+ :focus-skills
+ [:find ?skill ?focus ?ability ?picks ?creation ?advancement ?points
+  :where [?f :focus/abilities ?a] [?f :db/ident ?focus]
+         [?a :ability/eligible-skills ?s] [?s :db/ident ?skill]
+         [?a :ability/skill-picks ?picks] [?a :db/ident ?ability]
+         [?a :ability/creation-rule ?c] [?c :db/ident ?creation]
+         [?a :ability/advancement-rule ?u] [?u :db/ident ?advancement]
+         [?u :focus-advancement/skill-points ?points]]
+
+ :open-vi-skills
+ [:find ?focus ?choice ?picks
+  :where [?f :focus/abilities ?a] [?f :db/ident ?focus]
+         [?a :ability/skill-choice ?choice] [?a :ability/skill-picks ?picks]]
+
+ :expert-points
+ [:find ?skill ?class ?points
+  :where [?c :class/abilities ?a] [?c :db/ident ?class]
+         [?a :ability/extra-skill-points-per-level ?points]
+         [?a :ability/eligible-skills ?s] [?s :db/ident ?skill]]
+
+ :psychic-picks
+ [:find ?skill ?class ?picks ?level
+  :where [?c :class/abilities ?a] [?c :db/ident ?class]
+         [?a :psychic/skill-picks ?picks] [?a :psychic/starting-level ?level]
+         [?a :ability/eligible-skills ?s] [?s :db/ident ?skill]]
+
+ :advancement-costs
+ [:find ?level ?cost ?minimum ?budget ?reserved
+  :where [?t :advancement/rule ?a] [?a :advancement/skill-points ?budget]
+         [?a :advancement/reserved-psychic-points ?reserved]
+         [?t :table/rows ?rs] [?rs :schema/items ?r]
+         [?r :skill/level ?level] [?r :skill/point-cost ?cost]
+         [?r :skill/minimum-character-level ?minimum]]
+
+ :class-roll-abilities
+ [:find ?table ?roll ?class ?style ?ability
+  :where [?t :table/rows ?rs] [?t :db/ident ?table] [?rs :schema/items ?r]
+         [?r :table/roll ?roll] [?r :class/style ?style] [?r :row/class ?c]
+         [?c :db/ident ?class] [?c :class/abilities ?a] [?a :db/ident ?ability]]
+
+ :focus-roll-abilities
+ [:find ?table ?class ?style ?roll ?slot ?choice ?focus ?ability
+  :where [?p :table/tables ?ts] [?p :db/ident ?table] [?ts :schema/items ?t]
+         [?t :table/class ?c] [?c :db/ident ?class] [?t :class/style ?style]
+         [?t :table/rows ?rs] [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :row/focus-choices ?x] [?x :schema/index ?slot] [?x :slot/focus-choice ?ch]
+         [?ch :db/ident ?choice] [?ch :focus-choice/focus ?f] [?f :db/ident ?focus]
+         [?f :focus/abilities ?a] [?t :focus/level ?level] [?a :ability/level ?level] [?a :db/ident ?ability]]
+
+ :focus-roll-skills
+ [:find ?skill ?class ?style ?roll ?slot ?choice ?focus
+  :where [?t :table/class ?c] [?c :db/ident ?class] [?t :class/style ?style]
+         [?t :table/rows ?rs] [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :row/focus-choices ?x] [?x :schema/index ?slot] [?x :slot/focus-choice ?ch]
+         [?ch :db/ident ?choice] [?ch :focus-choice/focus ?f] [?f :db/ident ?focus]
+         [?f :focus/abilities ?a] [?t :focus/level ?level] [?a :ability/level ?level] [?a :ability/eligible-skills ?s]
+         [?s :db/ident ?skill]
+         (or-join [?ch ?s] [?ch :focus-choice/skill ?s]
+             (and [?ch :focus-choice/focus ?f] [?f :focus/abilities ?a] [?a :ability/eligible-skills ?s]
+                  (not [?ch :focus-choice/skill _])))]
+
+ :cyberware-table-abilities
+ [:find ?table ?implant ?ability
+  :where [?t :table/rows ?rs] [?t :db/ident ?table] [?rs :schema/items ?r]
+         [?r :row/cyberware ?c] [?c :db/ident ?implant]
+         [?c :cyberware/abilities ?a] [?a :db/ident ?ability]]
+
+ :psychic-roll-abilities
+ [:find ?table ?roll ?skill ?core ?ability
+  :where [?t :psychic/selection ?selection] [?t :db/ident ?table]
+         [?t :table/rows ?rs] [?rs :schema/items ?r] [?r :table/roll ?roll]
+         [?r :row/skill ?s] [?s :db/ident ?skill] [?r :skill/level ?level]
+         [?d :discipline/skill ?s] [?d :discipline/core ?co] [?co :db/ident ?core]
+         [?a :ability/technique ?co] [?a :ability/level ?level] [?a :db/ident ?ability]]
+
+ :strain-costs-and-recovery
+ [:find ?owner (pull ?e [:strain/target :strain/mortally-wounded :strain/paid-by-user?
+                         :focus/may-require-system-strain? :metamorph/strain-recovers-while-active?
+                         :reconstruction/maximum-strain-days :strain/per-use :strain/at-end
+                         :stim/unconscious-at-max-strain-minutes :stim/no-benefit-over-strain-limit?
+                         :strain/until-surgical-removal? :strain/activation-blocked-above-maximum?
+                         :cyberware/strain :strain/per-tag :strain/to-resist :strain/per-activation
+                         :strain/further-major-alterations-permanent? :strain/per-attack :strain/per-reroll
+                         :strain/per-multiple-nomination-round :strain/after-bonus-action-dice
+                         :strain/prior-use-hours :strain/unconscious-at-maximum-minutes :strain/per-prior-use
+                         :strain/maximum-after-hours :strain/blocks-recovery-while-active?
+                         :strain/minimum-dose-interval-hours :strain/recovery-dice :strain/coma-hours
+                         :strain/clears-nonpermanent? :strain/extra-after-first-dose-in-round
+                         :strain/maximum-on-revival?])
+  :where [?rule :db/ident :swn.rule/system-strain] [?e :strain/rule ?rule] [?e :db/ident ?owner]]
+
+ :strain-recovery
+ [:find ?maximum ?nightly ?food ?blocked ?fails
+  :where [?r :strain/maximum-attribute ?a] [?a :db/ident ?maximum]
+         [?r :strain/recovery-per-night ?nightly] [?r :strain/requires-food? ?food]
+         [?r :strain/blocked-by ?blocks] [?blocks :schema/items ?b] [?b :schema/value ?blocked] [?r :strain/effect-fails-above-maximum? ?fails]]
+
+ :strain-augments
+ [:find ?ability ?core ?cost ?critical
+  :where [?a :technique/augments ?c] [?a :db/ident ?ability]
+         [?c :db/ident ?core] [?c :strain/target ?cost] [?c :strain/mortally-wounded ?critical]]}

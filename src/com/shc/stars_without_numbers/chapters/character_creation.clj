@@ -152,7 +152,12 @@
                     [(clojure.string/trim ?raw) ?trimmed]
                     ;; Decode punctuation from the book's font encoding.
                     [(clojure.string/escape ?trimmed {\™ "’" \Š "—" \ﬁ "“" \ﬂ "”"}) ?description]
-                    [(hash-map :step/number ?step :step/description ?description) ?entry]]
+                    [(hash-map :step/number ?step :step/description ?description) ?item]
+                    (or-join [?item ?description ?entry]
+                      (and [(clojure.string/includes? ?description "hobby expertise")]
+                           [(assoc ?item :step/selection :swn.rule/hobby-skill) ?entry])
+                      (and [(not (clojure.string/includes? ?description "hobby expertise"))]
+                           [(identity ?item) ?entry]))]
                   db "Summary of Character Creation" #(boolean (re-matches #"\d+\." %)))
              (into (sorted-map))
              vals
@@ -977,7 +982,7 @@
   (let [items
         (d/q '[:find (distinct ?entry) .
                :in $ ?section ?profile ?heading-pattern ?clean ?bullet ?grant
-                   ?focus ?attack ?hp ?effort ?skills ?combat ?choice
+                   ?focus ?attack ?hp ?effort ?skills ?combat ?choice ?psychic
                :where
                [_ :PDFTextStripper/getText ?source]
                [(re-find ?section ?source) [_ ?pages]]
@@ -1055,11 +1060,13 @@
                  (and [(clojure.string/includes? ?text "capable of learning psychic disciplines")]
                       [(hash-map :ability/type :ability/disciplines :psychic/restricted? false) ?facts])
                  (and [(clojure.string/includes? ?text "choose any two psychic skills")]
-                      [(hash-map :ability/type :ability/bonus-skills :psychic/skill-picks 2
+                      [(hash-map :ability/type :ability/bonus-skills :ability/eligible-skills ?psychic
+                                 :psychic/skill-picks 2
                                  :psychic/starting-level 0 :psychic/repeat-level 1
                                  :psychic/free-technique-level-on-repeat 1) ?facts])
                  (and [(clojure.string/includes? ?text "Pick one psychic discipline")]
-                      [(hash-map :ability/type :ability/bonus-skills :psychic/skill-picks 1
+                      [(hash-map :ability/type :ability/bonus-skills :ability/eligible-skills ?psychic
+                                 :psychic/skill-picks 1
                                  :psychic/starting-level 0 :psychic/restricted? true) ?facts])
                  (and [(re-find ?effort ?text) [_ ?base ?first ?second ?minimum]]
                       [(parse-long ?base) ?points]
@@ -1087,7 +1094,8 @@
              #"maximum Effort (?:equals|is equal to) (\d+) plus .*?your (\w+) or (\w+) modifiers.*?(?:minimum of|lower than) (\d+)"
              (:collection/items (skills db))
              (combat-skill-names (introduction db (:attribute-growth-rules introductions)))
-             #"To define your Adventurer’s abilities, pick two of the following three partial classes\.")]
+             #"To define your Adventurer’s abilities, pick two of the following three partial classes\."
+             (into #{} (map :db/ident) (:collection/items (psychic-skills db))))]
     (when-not (= 17 (count items) (count (set (map :db/ident items))))
       (throw (ex-info "Incomplete or duplicate class abilities" {:ids (mapv :db/ident items)})))
     (resource #'class-abilities :collection/items items)))
@@ -1906,7 +1914,10 @@
                          ?columns ?definitions) ?attributes]
                      [(= 6 (count ?attributes))]
                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "class" ?class) ?class-id]
+                     [(str "Quick Focus " ?class " " ?style) ?label]
+                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "swn.table" ?label) ?focus-table]
                      [(hash-map :row/class ?class-id :table/roll ?roll :class/style ?style
+                                :row/focus-table ?focus-table
                                 :row/scores ?attributes :class/hp ?hp :class/attack-bonus ?attack) ?entry]]
                    db #"(?m)^(d\d+) Class and Style (.+) HP Atk. Bon.\n((?:\d .+\n)+)"
                    #"(?m)^(\d) (\w+) \((\w+)\) (.+) (\S+) ([+-]\d+)$"
@@ -1982,16 +1993,23 @@
   [db]
   (resource #'quick-focus-table :table/tables
     (into #{}
-          (map (fn [[die class style rows]]
+          (map (fn [[die class style id level rows]]
                  (assoc (dice-table "Class" [die rows]) :table/class class :class/style style
+                        :db/ident id :focus/level level
                         :table/columns ["Class" "1" "2" "3" "4" "5" "6"])))
-          (d/q '[:find ?die ?class ?style (distinct ?entry)
-                 :in [[?die ?class ?style ?roll ?labels]] ?slot
+          (d/q '[:find ?die ?class ?style ?id ?level (distinct ?entry)
+                 :in $ [[?die ?class ?style ?roll ?labels]] ?slot ?pattern
                  :where
+                 [_ :PDFTextStripper/getText ?text]
+                 [(re-find ?pattern ?text) [_ ?n]]
+                 [(parse-long ?n) ?level]
+                 [(str "Quick Focus " (name ?class) " " ?style) ?label]
+                 [(com.shc.stars-without-numbers.chapters.shared/label-ident "swn.table" ?label) ?id]
                  [(mapv ?slot ?labels) ?choices]
                  [(hash-map :table/roll ?roll :row/focus-choices ?choices) ?entry]]
-               (quick-focus-rolls db)
-               (fn [label] {:slot/focus-choice (label-ident "focus-choice" label)})))))
+               db (quick-focus-rolls db)
+               (fn [label] {:slot/focus-choice (label-ident "focus-choice" label)})
+               #"All the foci listed below are gained at level\s+(\d+)"))))
 
 (defn bonus-skill-table
   "The last d20 outcome is an upgrade instead of a named skill."
@@ -2093,6 +2111,13 @@
                                  {:receipt/number 2 :receipt/level 1}
                                  {:receipt/number 3 :receipt/replacement :training/any-skill
                                   :receipt/below-level 1}}}
+               :training/hobby {:db/ident :swn.rule/hobby-skill :section/page 24
+                                :training/pick-count 1 :training/action :training/any-skill
+                                :receipt/below-level 1 :training/quick-alternative :swn.table/bonus-skill
+                                :action/rule :swn.rule/skill-training}
+               :training/custom-background {:section/page 9 :training/pick-count 3 :training/must-fit-past? true
+                                            :action/rule :swn.rule/skill-training}
+               :training/repeat-pick? true
                :training/pick-count 2 :training/pick-from #{:background/learning}
                :training/excluded-picks #{:training/any-skill}
                :training/maximum-rolls 3 :training/roll-from #{:background/growth :background/learning}

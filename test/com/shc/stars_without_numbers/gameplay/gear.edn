@@ -1,0 +1,231 @@
+{:ac-additions
+ [:find ?id ?bonus
+        (pull ?effect [:ability/duration :mod/designated-user? :mod/target
+                       :defense/ammo-attacks-only? :defense/rounds
+                       :ship-defense/class :speed/modifier :hp/maximum-bonus :ammo/rounds-per-mass :ship-defense/effect])
+  :where
+  [?effect :armor/ac-bonus ?bonus]
+  [?effect :db/ident ?id]]
+
+ :ac-shields
+ [:find ?id ?base ?bonus ?threshold? ?hands ?effective?
+  :where
+  [?shield :shield/base-ac ?base]
+  [?shield :db/ident ?id]
+  [?shield :shield/ac-bonus ?bonus]
+  [?shield :shield/rule ?rule]
+  [?rule :shield/bonus-if-ac-at-least-base? ?threshold?]
+  [?rule :shield/free-hands ?hands]
+  [?rule :shield/requires-effective-shield? ?effective?]]
+
+ :ac-alternate-bases
+ [:find ?id ?base
+        (pull ?source [:armor/dexterity-applies? :armor/shield-applies? :armor/stacks-with-armor?
+                       :armor/level-divisor :armor/rounding :origin/ac-level-divisor :origin/ac-rounding
+                       :armor/credits-per-ac :armor/max-purchased-ac-per-fix
+                       {:armor/attribute [:db/ident]} {:armor/improvement-skill [:db/ident]}
+                       {:ac/bonus-skill [:db/ident]} {:ability/requires-ability [:db/ident]}])
+  :where
+  (or [?source :armor/base-ac ?base]
+      [?source :metamorph/armor-class ?base]
+      [?source :origin/base-ac ?base])
+  [?source :db/ident ?id]]
+
+ :ac-worn
+ [:find ?id ?base
+  :where
+  [?source :armor/ac ?base]
+  [(number? ?base)]
+  [?source :db/ident ?id]]
+
+ :ac-inherited-artifacts
+ [:find ?id ?parent ?base
+  :where
+  [?artifact :artifact/base-armor ?armor]
+  (not [?artifact :armor/base-ac _])
+  [?armor :armor/ac ?base]
+  [?armor :db/ident ?parent]
+  [?artifact :db/ident ?id]]
+
+ :ac-ship-actions
+ [:find ?id ?skill ?difficulty ?cp ?limit ?until-next-turn?
+        (pull ?action [{:check/attribute [:db/ident]} {:check/attributes [:db/ident]}])
+  :where
+  [?action :ac/bonus-skill ?s]
+  [?action :check/skill ?checked]
+  [(= ?s ?checked)]
+  [?s :db/ident ?skill]
+  [?action :db/ident ?id]
+  [?action :check/difficulty ?difficulty]
+  [?action :ship-action/command-points ?cp]
+  [?action :ship-action/per-round ?limit]
+  [?action :ship-action/until-next-turn? ?until-next-turn?]]
+
+ :ac-shock-only
+ [:find ?id ?effective
+  :where
+  (or [?source :shock/effective-ac ?effective]
+      [?source :artifact/shock-effective-ac ?effective])
+  [?source :db/ident ?id]]
+
+ :ship-armor-not-ac
+ [:find ?id (pull ?mod [:armor/bonus {:armor/bonus-skill [:db/ident]} :power/cost :mass/cost])
+  :where
+  [?catalog :db/ident :swn.catalog/starship-mods]
+  [?catalog :collection/items ?mods]
+  [?mods :schema/items ?mod]
+  [?mod :db/ident ?id]
+  (or [?mod :armor/bonus _] [?mod :armor/bonus-skill _])]
+
+ :free-merchant-mod-requirements
+ [:find ?id ?fix ?percent ?price
+        (pull ?mod [:mod/components :mod/components-per-hull-class :mod/repeatable? :power/cost :mass/cost])
+  :where
+  [?ship :db/ident :ship/free-merchant]
+  [?ship :ship/hull ?hull]
+  [?hull :hull/credits ?base]
+  [?catalog :db/ident :swn.catalog/starship-mods]
+  [?catalog :collection/items ?mods]
+  [?mods :schema/items ?mod]
+  [?mod :db/ident ?id]
+  [?mod :mod/minimum-fix ?fix]
+  [?mod :mod/hull-cost-percent ?percent]
+  [(* ?base ?percent) ?hundredths]
+  [(quot ?hundredths 100) ?price]]
+
+ :ship-mod-maintenance
+ [:find ?id ?skill ?level ?multiplier ?attribute ?weeks ?parked? ?hours ?dependent?
+  :where
+  [?catalog :db/ident :swn.catalog/starship-mods]
+  [?catalog :collection/items ?mods]
+  [?mods :schema/items ?mod]
+  [?mod :db/ident ?id]
+  [?mod :mod/minimum-fix ?level]
+  [?catalog :mod/maintenance ?rule]
+  [?rule :maintenance/minimum-fix-as-installation? true]
+  [?rule :maintenance/score-rule ?score]
+  [?score :maintenance/skill ?s]
+  [?s :db/ident ?skill]
+  [?score :maintenance/skill-multiplier ?multiplier]
+  [?score :maintenance/attributes ?a]
+  [?a :db/ident ?attribute]
+  [?rule :maintenance/active-weeks-to-failure ?weeks]
+  [?rule :maintenance/parked-counts? ?parked?]
+  [?rule :maintenance/minimum-repair-hours ?hours]
+  [?rule :maintenance/dependent-functions-fail? ?dependent?]]
+
+ :ac-customization
+ [:find ?grant ?bonus ?designated? ?no-shields? ?cap ?fix ?credits
+  :where
+  [?effect :ability/equipment-mod ?mod]
+  [?effect :db/ident ?grant]
+  [?effect :armor/ac-bonus ?bonus]
+  [?effect :mod/designated-user? ?designated?]
+  [?mod :mod/excludes-shields? ?no-shields?]
+  [?mod :mod/minimum-fix ?fix]
+  [?mod :mod/credits ?credits]
+  [?mod :mod/limits ?limits]
+  [?limits :mod/maximum-ac-bonus ?cap]]
+
+ :ac-primitive-exception
+ [:find ?id ?ac ?guns? ?advanced? ?local?
+  :where
+  [?item :armor/category ?type]
+  [?item :db/ident ?id]
+  [?type :primitive/ignored-ac ?ac]
+  [?type :primitive/firearms-ignore? ?guns?]
+  [?type :primitive/advanced-melee-ignore? ?advanced?]
+  [?type :primitive/native-materials-may-resist? ?local?]]
+
+ :ship-armor-loss
+ [:find ?crisis ?divisor ?rounding
+  :where
+  [?source :armor/divisor ?divisor]
+  [?source :armor/rounding ?rounding]
+  [?source :db/ident ?crisis]
+  [?source :crisis/rule _]]
+
+ :ac-vehicle
+ [:find ?id ?base ?speed ?subtract? ?auto-hit-feet ?armor ?subtract-damage?
+  :where
+  [?vehicle :vehicle/combat-rule ?rule]
+  [?vehicle :db/ident ?id]
+  [?vehicle :vehicle/speed ?speed]
+  [?vehicle :vehicle/armor ?armor]
+  [?rule :vehicle/base-ac ?base]
+  [?rule :vehicle/subtract-moving-speeds? ?subtract?]
+  [?rule :vehicle/stationary-auto-hit-feet ?auto-hit-feet]
+  [?rule :vehicle/armor-subtracts-damage? ?subtract-damage?]]
+
+ :timeline-shared-years
+ [:find ?year ?i ?j
+  :where
+  [?history :sequence/events ?event]
+  [?history :sequence/events ?other]
+  [?event :event/year ?year]
+  [?other :event/year ?year]
+  [?event :schema/index ?i]
+  [?other :schema/index ?j]
+  [(< ?i ?j)]]
+
+ :ac-installed-vs-printed
+ [:find ?ship-id ?base ?defense ?bonus ?expected ?printed ?hp ?extra ?listed
+  :where
+  [?component :armor/ac-bonus ?bonus]
+  [?component :db/ident ?defense]
+  [?component :hp/maximum-bonus ?extra]
+  [?installation :installation/component ?component]
+  [?loadout :schema/items ?installation]
+  [?ship :ship/loadout ?loadout]
+  [?ship :db/ident ?ship-id]
+  [?ship :ship/hull ?hull]
+  [?hull :hull/ac ?base]
+  [?hull :hull/hp ?hp]
+  [?ship :ship/hp ?listed]
+  [?ship :ship/ac ?printed]
+  [(+ ?base ?bonus) ?expected]]
+
+ :ac-bypass-stim
+ [:find ?id ?skill ?attr ?near ?normal ?far ?melee?
+  :where
+  [?stim :stim/shoot-check-ignores-ac? true]
+  [?stim :db/ident ?id]
+  [?stim :stim/shoot-skill ?s]
+  [?s :db/ident ?skill]
+  [?stim :stim/shoot-attribute ?a]
+  [?a :db/ident ?attr]
+  [?stim :stim/point-blank-difficulty ?near]
+  [?stim :stim/normal-difficulty ?normal]
+  [?stim :stim/long-difficulty ?far]
+  [?stim :stim/melee-auto-hit? ?melee?]]
+
+ :reinforced-armor-budget
+ [:find ?ship-id ?power ?mass ?cost-power ?cost-mass ?power-left ?mass-left ?skill ?fix
+  :where
+  [?ship :db/ident ?ship-id]
+  [?ship :ship/free-power ?power]
+  [?ship :ship/free-mass ?mass]
+  [?mod :db/ident :ship-mod/reinforced-armor]
+  [?mod :mod/minimum-fix ?fix]
+  [?mod :armor/bonus-skill ?s]
+  [?s :db/ident ?skill]
+  [?mod :power/cost ?cost-power]
+  [?mod :mass/cost ?cost-mass]
+  [(- ?power ?cost-power) ?power-left]
+  [(- ?mass ?cost-mass) ?mass-left]]
+
+ :power-trunk-example
+ [:find ?id ?base ?percent ?cost ?quoted ?components ?repeatable?
+  :where
+  [?mod :db/ident :ship-mod/power-trunk-streamlining]
+  [?mod :mod/hull-cost-percent ?percent]
+  [?mod :mod/components ?components]
+  [?mod :mod/repeatable? ?repeatable?]
+  [?mod :mod/price-examples ?examples]
+  [?examples :schema/items ?example]
+  [?example :ship/hull ?hull]
+  [?example :mod/quoted-credits ?quoted]
+  [?hull :db/ident ?id]
+  [?hull :hull/credits ?base]
+  [(* ?base ?percent) ?raw]
+  [(quot ?raw 100) ?cost]]}

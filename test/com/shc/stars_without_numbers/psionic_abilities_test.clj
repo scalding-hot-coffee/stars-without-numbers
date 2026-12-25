@@ -130,7 +130,7 @@
                         [(get ?grant :effort/commitment :none) ?extra]]
                       grants by-id)))
           (is (= [true 15 :skill/telekinesis]
-                 ((juxt :ability/optional? :armor/base-ac :armor/bonus-skill)
+                 ((juxt :ability/optional? :armor/base-ac :ac/bonus-skill)
                   (by-id :ability/telekinetic-armory-1-armor))))))
       (finally (d/close conn)))))
 

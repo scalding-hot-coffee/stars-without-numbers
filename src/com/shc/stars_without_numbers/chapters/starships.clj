@@ -31,6 +31,7 @@
         parts (paragraphs page title)
         body (case page
                96 (take 3 parts)
+               103 (take 3 parts)
                110 (concat (butlast parts) [(str (last parts) " " (first (paragraphs 111 "Space Travel")))])
                111 (if (= title "Space Travel") (rest parts) (take 5 parts))
                112 (if (= title "Pursuit and Escape") (take 4 parts) parts)
@@ -42,6 +43,9 @@
 (def ^:private rule-headings
   {[102 "Weapon Qualities"] :swn.rule/ship-weapon
    [96 "Starship Fittings"] :swn.rule/ship-fitting
+   [103 "Ground Weapons vs. Ships"] :swn.rule/ground-weapons-vs-ships
+   [108 "Installing Mods"] :swn.rule/ship-mod-installation
+   [108 "Redesigning Ships"] :swn.rule/ship-redesign
    [108 "Mods and Maintenance"] :swn.rule/mod-maintenance
    [113 "Spares, Repairs and Refueling"] :swn.rule/field-repair
    [113 "Six-Month Maintenance"] :swn.rule/ship-maintenance
@@ -310,6 +314,26 @@
                    :crisis/table :swn.table/ship-crises :crisis/response :ship-action/deal-with-a-crisis
                    :crisis/negates-hit? true :crisis/one-head-enough? true) ?rule]]
          (rule-prose db 116 "Ship Crises"))))
+
+(defn ground-weapons-vs-ships
+  {:query/book :stars-without-number :query/chapter :starships
+   :query/pages [103 103] :query/kind :entities
+   :resource/kind :rule :resource/entity :starship :resource/name "Ground Weapons vs. Ships"}
+  [db]
+  (resource #'ground-weapons-vs-ships
+    (d/q '[:find ?rule .
+           :in ?source ?pattern
+           :where
+           [(get ?source :rule/description) ?text]
+           [(clojure.string/includes? ?text "impossible to miss a grounded ship")]
+           [(re-find ?pattern ?text) [_ ?hover ?low ?range]]
+           [(assoc ?source :db/ident :swn.rule/ground-weapons-vs-ships
+                   :ground-fire/grounded-auto-hit? true
+                   :ground-fire/hovering-ac (parse-long ?hover)
+                   :ground-fire/low-flight-ac (parse-long ?low)
+                   :ground-fire/in-range-ac (parse-long ?range)) ?rule]]
+         (rule-prose db 103 "Ground Weapons vs. Ships")
+         #"AC (\d+) for hovering nearby, AC (\d+) for close-to-earth flight, and AC (\d+)")))
 
 (defn ship-weapon-rules
   {:query/book :stars-without-number :query/chapter :starships
@@ -879,6 +903,51 @@
     (when-not rule (throw (ex-info "Missing Starship Fittings" {:page 96})))
     (resource #'ship-fitting-rules (merge (rule-prose db 96 "Starship Fittings") rule))))
 
+(defn ship-mod-installation
+  {:query/book :stars-without-number :query/chapter :starships
+   :query/pages [108 108] :query/kind :entities
+   :resource/kind :rule :resource/entity :mod :resource/name "Installing Mods"}
+  [db]
+  (resource #'ship-mod-installation
+    (d/q '[:find ?rule .
+           :in ?source ?rates
+           :where
+           [(get ?source :rule/description) ?text]
+           [(re-find ?rates ?text) [_ ?crew ?yard]]
+           [(clojure.string/includes? ?text "less than a day that reclaims any pretech components")]
+           [(clojure.string/includes? ?text "larger than a frigate-class hull")]
+           [(clojure.string/includes? ?text "might take a week’s painstaking labor for every 5,000 credits")]
+           [(assoc ?source :db/ident :swn.rule/ship-mod-installation :mod/skill :skill/fix
+                   :installation/crew-credits-per-day (* 1000 (parse-long ?crew))
+                   :installation/yard-credits-per-day (* 1000 (parse-long ?yard))
+                   :installation/solo-maximum-class :hull/frigate
+                   :installation/solo-estimated-credits-per-week 5000
+                   :removal/under-days 1 :removal/recovers-components? true
+                   :removal/recovers-credits? false) ?rule]]
+         (rule-prose db 108 "Installing Mods")
+         #"crew per (\d+),000 credits in mod cost, or one day per (\d+),000 credits")))
+
+(defn ship-redesign
+  {:query/book :stars-without-number :query/chapter :starships
+   :query/pages [108 108] :query/kind :entities
+   :resource/kind :rule :resource/entity :mod :resource/name "Redesigning Ships"}
+  [db]
+  (resource #'ship-redesign
+    (d/q '[:find ?rule .
+           :in ?source
+           :where
+           [(get ?source :rule/description) ?text]
+           [(clojure.string/includes? ?text "five times the usual cost in credits and twice as many pretech components")]
+           [(clojure.string/includes? ?text "only the normal price of the mod")]
+           [(clojure.string/includes? ?text "twice the engineer’s Fix skill score")]
+           [(clojure.string/includes? ?text "25,000 credits")]
+           [(assoc ?source :db/ident :swn.rule/ship-redesign :mod/skill :skill/fix
+                   :redesign/requires-shipyard? true :redesign/credits-per-day 25000
+                   :redesign/integrated-mods-per-skill-level 2 :redesign/integrated-maintenance? false
+                   :redesign/retrofit {:mod/credit-multiplier 5 :mod/component-multiplier 2}
+                   :redesign/new-hull {:mod/credit-multiplier 1 :mod/component-multiplier 1}) ?rule]]
+         (rule-prose db 108 "Redesigning Ships"))))
+
 (defn mod-maintenance-rules
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [108 108] :query/kind :entities
@@ -998,7 +1067,7 @@
   [db]
   (assoc (resource #'starship-mods :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?section ...] ?pattern ?scaled
+           :in [?section ...] ?pattern ?scaled ?example
            :where
            [(get ?section :section/title) ?title]
            [(= ?title "Example Starship Mods")]
@@ -1014,7 +1083,7 @@
              (and [(re-matches ?scaled ?components) [_ ?n]]
                   [(parse-long ?n) ?count]
                   [(hash-map :mod/components-per-hull-class ?count) ?parts]))
-           (or-join [?name ?facts]
+           (or-join [?name ?text ?example ?facts]
              (and [(= ?name "Cargo Efficiency Bays")]
                   [(hash-map :mass/free-loss-percent 10 :mass/rounding :rounding/up :cargo/mass-multiplier 2) ?facts])
              (and [(= ?name "Compact Magazines")]
@@ -1040,13 +1109,20 @@
              (and [(= ?name "Oversized Mountings")]
                   [(hash-map :mount/extra-hull-classes 1) ?facts])
              (and [(= ?name "Power Trunk Streamlining")]
-                  [(hash-map :mass/maximum-sacrifice 5 :power/gain-multiplier 2 :mod/repeatable? true) ?facts])
+                  [(re-find ?example ?text) [_ ?merchant ?battleship]]
+                  [(com.shc.stars-without-numbers.chapters.shared/cell-value ?merchant) ?small]
+                  [(com.shc.stars-without-numbers.chapters.shared/cell-value ?battleship) ?large]
+                  [(hash-set (hash-map :ship/hull :hull-type/free-merchant :mod/quoted-credits ?small)
+                             (hash-map :ship/hull :hull-type/battleship :mod/quoted-credits ?large)) ?examples]
+                  [(hash-map :mass/maximum-sacrifice 5 :power/gain-multiplier 2
+                             :mod/price-examples ?examples :mod/repeatable? true) ?facts])
              (and [(= ?name "Q-Ship Cladding")]
                   [(hash-map :conceal/undeployed-weapons? true :conceal/same-size-only? true) ?facts])
              (and [(= ?name "Regenerative Armor")]
                   [(hash-map :armor/bonus 5) ?facts])
              (and [(= ?name "Reinforced Armor")]
-                  [(hash-map :armor/bonus-skill :skill/fix :power/cost 1 :mass/cost 1) ?facts])
+                  [(hash-map :armor/bonus-skill :skill/fix :armor/uses-installer-skill? true
+                             :power/cost 1 :mass/cost 1) ?facts])
              (and [(= ?name "Specialized Mountings")]
                   [(hash-map :mount/power-and-mass-divisor 2 :mount/rounding :rounding/down :mount/minimum 1) ?facts])
              (and [(= ?name "Volley Capacitors")]
@@ -1060,8 +1136,17 @@
                    :mod/hull-cost-percent ?price :mod/description ?description) ?entry]]
          (ship-sections db)
          #"([A-Z][\w-]+(?: [A-Z]\w+)*) \(Fix-(\d+)\): (.*?) Cost: (\d+)% (?:of )?hull((?:, (?:no|one|\d+) components?(?:/hull (?:size|class))?)?)"
-         #", (\d+) components?/hull (?:size|class)"))
-         :db/ident :swn.catalog/starship-mods))
+         #", (\d+) components?/hull (?:size|class)"
+         #"free merchant hull would cost ([\d,]+) credits.*?battleship hull, that same mod would cost ([\d,]+) credits"))
+         :db/ident :swn.catalog/starship-mods
+         :mod/default-install-limit 1
+         :mod/component-factors #{{:hull/class "Fighter" :mod/factor 1}
+                                  {:hull/class "Frigate" :mod/factor 2}
+                                  {:hull/class "Cruiser" :mod/factor 3}
+                                  {:hull/class "Capital" :mod/factor 4}}
+         :mod/installation :swn.rule/ship-mod-installation
+         :mod/redesign :swn.rule/ship-redesign
+         :mod/maintenance :swn.rule/mod-maintenance))
 
 (defn ship-fitting-effects
   {:query/book :stars-without-number :query/chapter :starships
@@ -1343,6 +1428,8 @@
   (ship-attack-rules db)
   (ship-crisis-rules db)
 
+  (ground-weapons-vs-ships db)
+
   (ship-weapon-rules db)
 
   (credits "2.5k")
@@ -1386,6 +1473,10 @@
   (ship-combat-actions db)
 
   (ship-fitting-rules db)
+
+  (ship-mod-installation db)
+
+  (ship-redesign db)
 
   (mod-maintenance-rules db)
 

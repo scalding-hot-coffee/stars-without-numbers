@@ -898,7 +898,8 @@
                   [(hash-map :power/minutes-per-cell 5
                              :movement/meters 20 :cargo/kilograms 200 :equipment/action :action/main) ?facts])
              (and [(= ?id :equipment/vacc-suit)]
-                  [(hash-map :power/minutes-per-cell 720 :vacc/oxygen-hours 6 :vacc/movement-penalty -2 :vacc/experience-months-to-waive 1
+                  [(hash-map :armor/base-ac 13 :armor/stacks-with-armor? false
+                             :power/minutes-per-cell 720 :vacc/oxygen-hours 6 :vacc/movement-penalty -2 :vacc/experience-months-to-waive 1
                              :vacc/edged-tear-at-most-hp 10 :vacc/tear-percent 50 :equipment/action :action/main) ?facts])
              (and [(= ?id :equipment/vacc-skin)]
                   [(hash-map :equipment/variant-of :equipment/vacc-suit :vacc/movement-penalty 0

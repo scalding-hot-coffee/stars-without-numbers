@@ -1,0 +1,82 @@
+{:ac-additions 6
+ :ac-alternate-bases 13
+ :ac-bypass-stim 1
+ :ac-customization 1
+ :ac-inherited-artifacts 2
+ :ac-installed-vs-printed #{[:ship/carrier 14 :ship-defense/ablative-hull-compartments 1 15 14 75 20 95]
+                           [:ship/battleship 16 :ship-defense/ablative-hull-compartments 1 17 17 100 20 120]}
+ :ac-primitive-exception 4
+ :ac-shields 2
+ :ac-ship-actions 2
+ :ac-shock-only 3
+ :ac-vehicle 9
+ :ac-worn 16
+ :advancement-costs 5
+ :adventure-one-on-world-one 9
+ :alien-origin-choice 1
+ :animal-hazard-options 20
+ :armored-human-opponents 9
+ :background-rolls 651
+ :blood-the-enemy-catalog 73
+ :blood-the-enemy-damage 8
+ :by-chapter 12
+ :class-roll-abilities 24
+ :class-style-focus-abilities 207
+ :converted-disciplines 3
+ :converted-psychic-ranks #{[:skill/telepathy 9 true 5 4] [:skill/biopsionics 2 false 1 4]
+                            [:skill/metapsionics 7 false 3 4]}
+ :converted-skills #{[:skill/shoot "Combat/Projectile" :swn.rule/character-conversion]
+                     [:skill/shoot "Combat/Energy" :swn.rule/character-conversion]
+                     [:skill/trade "Business" :swn.rule/sourcebook-conversion]}
+ :cyberware-table-abilities 46
+ :dice-tables 9
+ :dice-tables-without-rolls 0
+ :encounter-ranges 2
+ :example-destruction-targets-if-rivals 210
+ :expand-influence-base-entries 1
+ :expert-points 32
+ :explicit-pilot-options 36
+ :focus-advancement-overflow 45
+ :focus-roll-abilities 207
+ :focus-roll-skills 95
+ :focus-skills 45
+ :free-merchant-mod-requirements 18
+ :free-skill 24
+ :inside-enemy-territory-purchase-tag 1
+ :inside-enemy-territory-quality-candidates 18
+ :inside-enemy-territory-starts-with-quality 1
+ :inside-enemy-territory-target-count 8
+ :invincible-valor-targets 80
+ :learning-picks 169
+ :namespaces 66
+ :old-melee-shock 3
+ :one-roll-groups 4
+ :open-vi-skills 2
+ :overlapping-rolls #{["Spike Drill Mishap" 16 2]}
+ :planetary-seizure-visible-candidates 73
+ :poison-independent-rolls 1
+ :power-trunk-example #{[:hull-type/free-merchant 500000 10 50000 50000 1 true]
+                        [:hull-type/battleship 50000000 10 5000000 6000000 1 true]}
+ :primary-world-on-seven 5
+ :psychic-picks 12
+ :psychic-roll-abilities 7
+ :psychic-training-points 6
+ :quick-roll-skills 25
+ :quick-skills 67
+ :quick-table-skills 67
+ :quick-upgrade #{[:swn.table/bonus-skill 20 0 1]}
+ :reinforced-armor-budget 10
+ :repeated-psychic-roll-options 16
+ :rival-destruction-catalog 75
+ :rolled-background-free 24
+ :ship-armor-loss 1
+ :ship-armor-not-ac 2
+ :ship-mod-maintenance 36
+ :skill-substitutions 19
+ :strain-augments 7
+ :strain-costs-and-recovery 55
+ :strain-recovery #{[:attribute/constitution 1 true :strain/sickness true]
+                    [:attribute/constitution 1 true :strain/privation true]}
+ :tables 3
+ :timeline-shared-years 1
+ :trade-bargaining 2}

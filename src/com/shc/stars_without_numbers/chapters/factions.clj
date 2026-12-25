@@ -2,7 +2,7 @@
   (:require [clojure.string]
             [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource index-table prose table label-ident cell-value running-head chapter-rules
+             :refer [resource prose table label-ident cell-value running-head chapter-rules
                      stat-table]]))
 
 ;;; Factions
@@ -334,7 +334,9 @@
            [(?value ?price) ?cost]
            [(parse-long ?tech) ?tl]
            [(clojure.string/trim ?note) ?code]
-           [(str ?category " " ?name) ?label]
+           (or-join [?category ?name ?label]
+             (and [(= ?name "Base of Influence")] [(identity ?name) ?label])
+             (and [(not= ?name "Base of Influence")] [(str ?category " " ?name) ?label]))
            [(com.shc.stars-without-numbers.chapters.shared/label-ident "asset" ?label) ?ident]
            [(hash-map :row/asset ?ident :asset/category ?category :asset/rating ?rating :asset/name ?name
                       :asset/hp ?hp :asset/cost ?cost :asset/tl ?tl :asset/type ?type
@@ -351,7 +353,17 @@
   [db]
   (let [table (faction-assets-source db)]
     (resource #'faction-assets
-      (assoc (index-table table :row/asset)
+      (assoc table
+             :table/rows
+             (d/q '[:find (distinct ?placement) .
+                    :in [?row ...] ?ident
+                    :where
+                    [(get ?row :row/asset) ?asset]
+                    [(get ?row :asset/category) ?label]
+                    [(?ident "faction" ?label) ?category]
+                    [(get {"Cunning" 219 "Force" 221 "Wealth" 223} ?label) ?page]
+                    [(hash-map :row/asset ?asset :row/category ?category :section/page ?page) ?placement]]
+                  (:table/rows table) label-ident)
              :db/ident :swn.table/faction-assets
              :asset/categories
              (d/q '[:find (distinct ?group) .
@@ -381,6 +393,8 @@
            [(get ?aliases ?heading ?heading) ?name]
            [(get ?row :asset/name) ?name]
            [(get ?row :asset/category) ?category]
+           ;; The full definition appears twice. Wealth redirects to the same rule.
+           [(or (not= ?name "Base of Influence") (= ?page 218))]
            (or-join [?name ?body ?continuation ?description]
              (and [(= ?name "Scavenger Fleet")] [(str ?body " " ?continuation) ?description])
              (and [(not= ?name "Scavenger Fleet")] [(identity ?body) ?description]))
@@ -409,8 +423,7 @@
              (and [(re-find ?damage ?counter) [_ ?dice]]
                   [(hash-map :asset/can-counter? true :counter/dice ?dice) ?response]))
            [(get ?row :row/asset) ?ident]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "faction" ?category) ?rating-key]
-           [(dissoc ?row :row/asset :asset/note) ?stats]
+           [(dissoc ?row :row/asset :asset/note :asset/category) ?stats]
            (or-join [?stats ?codes ?base]
              (and [(contains? #{"" "-"} ?codes)] [(identity ?stats) ?base])
              (and [(not (contains? #{"" "-"} ?codes))] [(assoc ?stats :asset/note ?codes) ?base]))
@@ -526,7 +539,7 @@
                                 "Informers" "Lobbyists" "Seductress" "Transport Lockdown" "Treachery"} ?name)]
                   [(identity {}) ?facts]))
            [(merge ?base ?offense ?response ?facts) ?asset]
-           [(assoc ?asset :db/ident ?ident :asset/category ?rating-key
+           [(assoc ?asset :db/ident ?ident
                    :section/page ?page :asset/description ?description
                    :asset/heading ?heading :asset/move-permission-required? ?movement
                    :asset/rule :swn.rule/faction-asset :asset/special-action? ?action :asset/permission-required? ?permission
@@ -832,7 +845,10 @@
            [(hash-map :holding/faction ?owner :holding/label ?label
                       :holding/asset ?id) ?entry]]
          (example-factions-source db)
-         (concat (:collection/items (asset-combat db)) (:collection/items (faction-tag-assets db)))
+         (concat (for [row (:table/rows (faction-assets-source db))]
+                   (assoc row :db/ident (:row/asset row)
+                              :asset/category (label-ident "faction" (:asset/category row))))
+                 (:collection/items (faction-tag-assets db)))
          #", | and " #"(.+?)/\s*(\w+) (\d+)"))
          :db/ident :swn.catalog/example-faction-assets))
 

@@ -10,7 +10,9 @@
 ;; These fields name entities. Other keywords can be units, field names or
 ;; categories. Ordered vectors (including quick actions) keep their positions.
 (def reference-attributes
-  #{:ability/action :ability/advancement-rule :ability/class :ability/combat-action
+  #{:step/selection :row/focus-table :training/action :training/quick-alternative
+    :mod/redesign
+    :ability/action :ability/advancement-rule :ability/class :ability/combat-action
     :ability/creation-rule :ability/cyberware :ability/eligible-skills :ability/equipment-mod
     :ability/focus :ability/partial-classes :ability/requires-ability :ability/technique
     :ac/bonus-skill :action/attribute :action/attribute-group :action/exchange-for :action/rule

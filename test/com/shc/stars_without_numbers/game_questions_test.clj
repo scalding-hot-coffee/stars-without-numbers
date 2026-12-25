@@ -1,10 +1,67 @@
 (ns com.shc.stars-without-numbers.game-questions-test
-  (:require [clojure.test :refer [is testing]]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.test :refer [is testing]]
             [datalevin.core :as d]))
 
 (defn check-game
   "Ask gameplay questions of a reopened, published Datalevin database value."
   [game]
+  (testing "Every saved gameplay query runs against the reopened graph"
+    (let [read-suite (fn [part]
+                       (edn/read-string
+                         (slurp (io/resource (str "com/shc/stars_without_numbers/gameplay/" part ".edn")))))
+          expected (read-suite "expectations")
+          queries (mapcat read-suite ["character" "pilot" "gear" "worlds" "gm" "structure"])]
+      (is (= (frequencies (keys expected)) (frequencies (map key queries))))
+      (doseq [[question query] queries]
+        (testing (name question)
+          (let [answer (d/q query game)
+                target (expected question)]
+            (is (= target (if (set? target) (set answer) (count answer)))))))))
+  (testing "Step nine is one choice, with an alternative roll for quick creation"
+    (is (= #{[9 1 1 :training/any-skill :swn.table/bonus-skill 19]}
+           (set (d/q '[:find ?step ?picks ?below ?action ?table (count-distinct ?skill)
+                       :where
+                       [?s :step/number ?step] [?s :step/selection ?choice]
+                       [?choice :training/pick-count ?picks] [?choice :receipt/below-level ?below]
+                       [?choice :training/action ?a] [?a :db/ident ?action] [?a :action/skills ?skill]
+                       [?choice :training/quick-alternative ?t] [?t :db/ident ?table]]
+                     game)))))
+  (testing "One base has three printed placements"
+    (is (= #{[:faction/cunning 219] [:faction/force 221] [:faction/wealth 223]}
+           (d/q '[:find ?category ?page
+                  :where [?a :db/ident :asset/base-of-influence]
+                         [?row :row/asset ?a] [?row :row/category ?category]
+                         [?row :section/page ?page]] game))))
+  (testing "Ground fire, a vacc suit and a psychic defense affect AC in different contexts"
+    (is (= #{[true 10 15 20]}
+           (d/q '[:find ?hit ?hover ?low ?passing
+                  :where [?r :ground-fire/grounded-auto-hit? ?hit]
+                         [?r :ground-fire/hovering-ac ?hover] [?r :ground-fire/low-flight-ac ?low]
+                         [?r :ground-fire/in-range-ac ?passing]] game)))
+    (is (= #{[13 false]}
+           (d/q '[:find ?ac ?stack
+                  :where [?s :db/ident :equipment/vacc-suit] [?s :armor/base-ac ?ac]
+                         [?s :armor/stacks-with-armor? ?stack]] game))))
+  (testing "Installing Regenerative Armor on a Free Merchant versus integrating it into a rebuilt hull"
+    (is (= #{[:skill/fix 3 75000 4 375000 8 5000 25000 2]}
+           (d/q '[:find ?skill ?level ?cost ?parts ?retrofit-cost ?retrofit-parts ?crew ?yard ?limit
+                  :where
+                  [?h :db/ident :hull-type/free-merchant] [?h :hull/credits ?base] [?h :hull/class ?class]
+                  [?catalog :mod/component-factors ?factors] [?factors :schema/items ?factor]
+                  [?factor :hull/class ?class] [?factor :mod/factor ?scale]
+                  [?catalog :collection/items ?mods] [?mods :schema/items ?m]
+                  [?m :db/ident :ship-mod/regenerative-armor] [?m :mod/minimum-fix ?level]
+                  [?m :mod/hull-cost-percent ?rate] [?m :mod/components-per-hull-class ?components]
+                  [(* ?base ?rate) ?raw] [(quot ?raw 100) ?cost] [(* ?components ?scale) ?parts]
+                  [?catalog :mod/installation ?i] [?i :mod/skill ?s] [?s :db/ident ?skill]
+                  [?i :installation/crew-credits-per-day ?crew] [?i :installation/yard-credits-per-day ?yard]
+                  [?catalog :mod/redesign ?r] [?r :redesign/integrated-mods-per-skill-level ?limit]
+                  [?r :redesign/retrofit ?retrofit] [?retrofit :mod/credit-multiplier ?credits]
+                  [?retrofit :mod/component-multiplier ?multiplier]
+                  [(* ?cost ?credits) ?retrofit-cost] [(* ?parts ?multiplier) ?retrofit-parts]]
+                game))))
   (testing "Which abilities supply base armor class, and which add to it?"
     (is (= #{[:ability/ironhide-1-armor 15]
              [:ability/telekinetic-armory-1-armor 15]

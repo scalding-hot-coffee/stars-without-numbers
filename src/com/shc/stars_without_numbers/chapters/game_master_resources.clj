@@ -91,7 +91,7 @@
                           :trade/risk ?sale-risk) ?selling]
                [(hash-set ?buying ?selling) ?deals]
                [(hash-map :rule/name ?title :section/page ?page :rule/description ?description
-                          :db/ident :swn.rule/quick-trade :trade/deals ?deals
+                          :db/ident :swn.rule/quick-trade :trade/deals ?deals :trade/price-unit :credits/ton
                           :trade/bulk-multiplier ?a :trade/finished-multiplier ?b
                           :trade/expensive-multiplier ?c :trade/deal-wait-weeks 1) ?rule]]
              (gm-sections db)
@@ -229,7 +229,7 @@
                [(hash-map :rule/name ?title :section/page ?page :rule/description ?description
                           :db/ident :swn.rule/character-conversion
                           :conversion/retain-attributes? true :conversion/retain-level? true
-                          :conversion/old-skill "Combat/Projectile" :conversion/skill :skill/shoot
+                          :conversion/old-skills #{"Combat/Projectile" "Combat/Energy"} :conversion/skill :skill/shoot
                           :conversion/prorate-xp? true :conversion/focus-rule :swn.rule/focus-advancement
                           :conversion/retain-class? true :conversion/keep-higher-hp? true
                           :conversion/merge-highest-skill? true :conversion/reassign-lower-at-same-level? true
@@ -389,7 +389,7 @@
                [(clojure.string/join "\n\n" ?paragraphs) ?description]
                [(clojure.string/includes? ?description "Business score to some total, just add their Trade score instead")]
                [(hash-map :db/ident :swn.rule/sourcebook-conversion
-                          :conversion/old-skill "Business" :conversion/skill :skill/trade
+                          :conversion/old-skills #{"Business"} :conversion/skill :skill/trade
                           :rule/name ?title :section/page ?page :rule/description ?description) ?rule]]
              (gm-sections db))]
     (when-not rule (throw (ex-info "Missing Using Existing Sourcebooks" {:page 236})))

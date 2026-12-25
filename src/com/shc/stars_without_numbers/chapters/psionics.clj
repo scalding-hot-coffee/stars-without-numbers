@@ -558,7 +558,7 @@
                       [(re-find ?integer ?text) ?n-text]
                       [(parse-long ?n-text) ?n]
                       [(hash-map :technique/action ?action :effort/commitment :effort/maintained
-                                 :armor/base-ac ?armor :armor/bonus-skill :skill/telekinesis
+                                 :armor/base-ac ?armor :ac/bonus-skill :skill/telekinesis
                                  :armor/stacks-with-armor? false :armor/dexterity-applies? true :armor/shield-applies? true
                                  :armory/tech-level ?n :armory/attack-skill :skill/telekinesis
                                  :armory/modifiers #{:attribute/dexterity :attribute/wisdom :attribute/constitution}) ?facts])

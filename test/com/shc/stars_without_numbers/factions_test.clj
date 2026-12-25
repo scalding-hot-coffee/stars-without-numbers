@@ -15,7 +15,7 @@
             tags (:collection/items (factions/faction-tags snapshot))
             sections (:sections/items (factions/factions-rules snapshot))]
         (testing "Each printed category joins the right prose even across column and page breaks"
-          (is (= 75 (count assets) (count profiles)))
+          (is (= 73 (count assets) (count profiles)))
           (is (every? #(not (str/blank? (:asset/description %))) assets))
           (is (not (str/includes? (:asset/description (profiles :asset/cunning-false-front)) "Informers:")))
           (is (str/includes? (:asset/description (profiles :asset/wealth-scavenger-fleet)) "2 FacCreds a turn"))
@@ -27,8 +27,12 @@
           (is (= 11 (count goals)))
           (is (= 3 (count (filter :goal/rival-only? goals))))
           (is (not-any? #{"" "-"} (keep :asset/note assets)))
-          (is (= (set (map :asset/category assets))
-                 (set (map :category/key (:asset/categories (factions/faction-assets snapshot))))))
+          (let [table (factions/faction-assets snapshot)
+                rows (:table/rows table)]
+            (is (= 75 (count rows)))
+            (is (= (set (keys profiles)) (set (map :row/asset rows))))
+            (is (= (set (map :category/key (:asset/categories table)))
+                   (set (map :row/category (filter #(= :asset/base-of-influence (:row/asset %)) rows))))))
           (is (= #{["Exchange Consulate" 4 :faction-action/attack]}
                  (d/q '[:find ?name ?turns ?forbidden
                         :in [?tag ...] [?goal ...]
