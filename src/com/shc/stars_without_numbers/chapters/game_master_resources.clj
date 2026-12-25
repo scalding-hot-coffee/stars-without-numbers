@@ -3,12 +3,6 @@
             [com.shc.stars-without-numbers.chapters.shared
              :refer [resource dice-table chapter-rules]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Game Master Resources
 
 (defn game-master-resources-rules
@@ -26,9 +20,6 @@
                                 "Converting Equipment|Using Existing Sourcebooks|House Rules and the Game|Name Generators|"
                                 "Making Names Memorable|Creating Alien Names|One-Roll NPCs|One-Roll Patrons|"
                                 "One-Roll Urban Encounters|One-Roll Wilderness Encounters"))))
-
-(comment
-  (game-master-resources-rules db))
 
 (defn quick-trade-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
@@ -103,9 +94,6 @@
     (when-not rule (throw (ex-info "Missing Quick Trade Rules" {:page 235})))
     (resource #'quick-trade-rules rule)))
 
-(comment
-  (quick-trade-rules db))
-
 (defn name-generators
   "Each name row spans four percentiles. Each place spans two."
   {:query/book :stars-without-number :query/chapter :game-master-resources
@@ -142,9 +130,6 @@
                  #"(?m)^((?:[a-zA-Z]\n)+)((?:\d.+\n)+)"
                  #"(?m)^([\d-]+) (\S+) (\S+) (\S+) ([\d-]+) (\S+) ([\d-]+) (\S+)$"))))
 
-(comment
-  (name-generators db))
-
 (defn one-roll-tables
   "All six dice per NPC, patron, urban encounter and wilderness encounter."
   {:query/book :stars-without-number :query/chapter :game-master-resources
@@ -169,9 +154,6 @@
                  db #"(?ms)^(One-Roll [^\n•]+?)\n(.*?)(?=^One-Roll [^\n]+?$|^246•|^Na$)"
                  #"(?m)^(d\d+) (.+)\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$"))))
 
-(comment
-  (one-roll-tables db))
-
 (defn salvage-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
    :query/pages [234 234] :query/kind :entities
@@ -194,9 +176,6 @@
              (:sections/items (game-master-resources-rules db)))]
     (when-not rule (throw (ex-info "Missing Salvage" {:page 234})))
     (resource #'salvage-rules rule)))
-
-(comment
-  (salvage-rules db))
 
 (defn character-conversion-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
@@ -225,9 +204,6 @@
     (when-not rule (throw (ex-info "Missing Converting Characters" {:page 236})))
     (resource #'character-conversion-rules rule)))
 
-(comment
-  (character-conversion-rules db))
-
 (defn psionic-conversion-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
    :query/pages [236 236] :query/kind :entities
@@ -255,9 +231,6 @@
     (when-not rule (throw (ex-info "Missing Converting Psionics" {:page 236})))
     (resource #'psionic-conversion-rules rule)))
 
-(comment
-  (psionic-conversion-rules db))
-
 (defn creature-conversion-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
    :query/pages [236 236] :query/kind :entities
@@ -281,9 +254,6 @@
              #"subtracting the creature’s AC from (\d+)")]
     (when-not rule (throw (ex-info "Missing Converting Creatures" {:page 236})))
     (resource #'creature-conversion-rules rule)))
-
-(comment
-  (creature-conversion-rules db))
 
 (defn ship-conversion-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
@@ -311,9 +281,6 @@
     (when-not rule (throw (ex-info "Missing Converting Ships" {:page 236})))
     (resource #'ship-conversion-rules rule)))
 
-(comment
-  (ship-conversion-rules db))
-
 (defn equipment-conversion-rules
   {:query/book :stars-without-number :query/chapter :game-master-resources
    :query/pages [236 236] :query/kind :entities
@@ -337,6 +304,39 @@
              (:sections/items (game-master-resources-rules db)))]
     (when-not rule (throw (ex-info "Missing Converting Equipment" {:page 236})))
     (resource #'equipment-conversion-rules rule)))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (game-master-resources-rules db))
+
+(comment
+  (quick-trade-rules db))
+
+(comment
+  (name-generators db))
+
+(comment
+  (one-roll-tables db))
+
+(comment
+  (salvage-rules db))
+
+(comment
+  (character-conversion-rules db))
+
+(comment
+  (psionic-conversion-rules db))
+
+(comment
+  (creature-conversion-rules db))
+
+(comment
+  (ship-conversion-rules db))
 
 (comment
   (equipment-conversion-rules db))

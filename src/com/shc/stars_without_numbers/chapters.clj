@@ -19,12 +19,6 @@
             [com.shc.stars-without-numbers.chapters.factions :as factions]
             [com.shc.stars-without-numbers.chapters.game-master-resources :as gm]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;; Navigation uses the PDF's outline. Its Prev links preserve reading order
 ;; even when several bookmarks point to the same page.
 (defn- outline [db]
@@ -77,61 +71,34 @@
                   result)))]
       (children root [] end))))
 
-(comment
-  (count (outline db)))
-
 (defn all-chapters
   "Top-level bookmarks in book order. Page ranges are zero-based and end-exclusive."
   [db]
   (filterv :chapter/title (outline db)))
-
-(comment
-  (all-chapters db))
 
 (defn titles [db]
   (into {} (map (fn [{:chapter/keys [title]}]
                   [(keyword (str/replace (str/lower-case title) #"[^a-z0-9]+" "-")) title]))
         (all-chapters db)))
 
-(comment
-  (titles db))
-
 (defn chapter [db title]
   (first (filter #(= title (:chapter/title %)) (all-chapters db))))
-
-(comment
-  (chapter db "Character Creation"))
 
 (defn sections [db title]
   (filterv #(= title (:section/chapter %)) (outline db)))
 
-(comment
-  (sections db "Character Creation"))
-
 (defn subsections [db key]
   (filterv #(= key (:section/parent %)) (outline db)))
-
-(comment
-  (subsections db "Character Creation/Character Classes"))
 
 (defn chapter-subsections [db title]
   (subsections db title))
 
-(comment
-  (chapter-subsections db "Character Creation"))
-
 (defn section [db key]
   (first (filter #(= key (:section/key %)) (outline db))))
-
-(comment
-  (section db "Character Creation/Character Classes"))
 
 (defn page-numbers [db title]
   (when-let [{:chapter/keys [start-page end-page]} (chapter db title)]
     (range start-page end-page)))
-
-(comment
-  (page-numbers db "Character Creation"))
 
 (defn page
   "PDFBox page entity at a zero-based PDF index. Printed page 6 is index 9."
@@ -141,22 +108,13 @@
                        [?p :schema/index ?n]] db n)]
     (d/entity db id)))
 
-(comment
-  (page db 9))
-
 (defn pages [db title]
   (mapv #(page db %) (page-numbers db title)))
-
-(comment
-  (pages db "Character Creation"))
 
 (defn section-pages [db key]
   (when-let [{:section/keys [start-page end-page]} (section db key)]
     ;; Sibling bookmarks can share a page.
     (mapv #(page db %) (range start-page (max (inc start-page) end-page)))))
-
-(comment
-  (section-pages db "Character Creation/Character Classes"))
 
 (defn page-layout
   "Crop box in PDF coordinates, ordered lower-left then upper-right."
@@ -170,9 +128,6 @@
          (sort-by first)
          (mapv second))))
 
-(comment
-  (page-layout db 9))
-
 (defn page-text
   "Read text in drawing order, separating PDF text objects with newlines.
    This edition's printed page numbers are three below the PDF index."
@@ -183,14 +138,8 @@
                               (sort-by first runs)))]
       (str/escape text {\™ "’" \ﬁ "“" \ﬂ "”" \– "…" \Ł "•"}))))
 
-(comment
-  (page-text db 9))
-
 (defn chapter-text [db title]
   (str/join "\n\n" (map #(page-text db %) (page-numbers db title))))
-
-(comment
-  (chapter-text db "Character Creation"))
 
 (def ^:private chapter-namespaces
   '(com.shc.stars-without-numbers.chapters.character-creation
@@ -228,25 +177,10 @@
                           (= fields (select-keys m (keys fields)))))))
          (sort-by (juxt (comp :query/pages meta) (comp :name meta))))))
 
-(comment
-  (mapv (comp :name meta) (query-vars {}))
-  (mapv (comp :name meta) (query-vars {:query/intermediate? true}))
-  (mapv (comp :name meta) (query-vars {:table/kind :dice}))
-  (mapv (comp :name meta) (query-vars {:query/embedded-tables :dice}))
-  (mapv (comp :name meta) (query-vars {:resource/entity :skill}))
-  (mapv (comp :name meta) (query-vars {:query/chapter :psionics}))
-
-  (into {} (for [v (query-vars {:query/chapter :psionics})]
-             [(:name (meta v)) (v db)])))
-
 (defn query-symbols
   "Qualified, resolvable symbols carrying the metadata of the defining Vars."
   [criteria]
   (mapv #(with-meta (symbol %) (meta %)) (query-vars criteria)))
-
-(comment
-  (query-symbols {})
-  (mapv (juxt identity meta) (query-symbols {:query/chapter :psionics})))
 
 ;; Compatibility for existing REPL calls. Discovery reads the original Vars.
 
@@ -254,9 +188,6 @@
 (def label-ident #'shared/label-ident)
 
 (def character-creation-steps #'character/character-creation-steps)
-
-(comment
-  (character-creation-steps db))
 
 (def attribute-effects-table #'character/attribute-effects-table)
 (def attribute-score-range #'character/attribute-score-range)
@@ -432,10 +363,6 @@
                                                    :table/roll (:table/roll row)})))]
       (assoc table :table/query query))))
 
-(comment
-  (query-tables 'background-details (background-details db))
-  (query-tables 'conflict-table (conflict-table db)))
-
 (defn tables
   "Run table producers matching the supplied metadata. :table/kind accepts
    a keyword or set of keywords. :schema/index selects a zero-based PDF page."
@@ -452,17 +379,90 @@
             table (query-tables name (v db))]
         table)))))
 
-(comment
-  (tables db)
-  (tables db {:table/kind :dice})
-  (tables db {:table/kind #{:lookup :reference}})
-  (tables db {:query/chapter :character-creation :table/kind :lookup}))
-
 (defn page-tables
   "Return independent and embedded tables for query ranges covering PDF index n."
   [db n]
   (when (page db n)
     (tables db {:schema/index n})))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (count (outline db)))
+
+(comment
+  (all-chapters db))
+
+(comment
+  (titles db))
+
+(comment
+  (chapter db "Character Creation"))
+
+(comment
+  (sections db "Character Creation"))
+
+(comment
+  (subsections db "Character Creation/Character Classes"))
+
+(comment
+  (chapter-subsections db "Character Creation"))
+
+(comment
+  (section db "Character Creation/Character Classes"))
+
+(comment
+  (page-numbers db "Character Creation"))
+
+(comment
+  (page db 9))
+
+(comment
+  (pages db "Character Creation"))
+
+(comment
+  (section-pages db "Character Creation/Character Classes"))
+
+(comment
+  (page-layout db 9))
+
+(comment
+  (page-text db 9))
+
+(comment
+  (chapter-text db "Character Creation"))
+
+(comment
+  (mapv (comp :name meta) (query-vars {}))
+  (mapv (comp :name meta) (query-vars {:query/intermediate? true}))
+  (mapv (comp :name meta) (query-vars {:table/kind :dice}))
+  (mapv (comp :name meta) (query-vars {:query/embedded-tables :dice}))
+  (mapv (comp :name meta) (query-vars {:resource/entity :skill}))
+  (mapv (comp :name meta) (query-vars {:query/chapter :psionics}))
+
+  (into {} (for [v (query-vars {:query/chapter :psionics})]
+             [(:name (meta v)) (v db)])))
+
+(comment
+  (query-symbols {})
+  (mapv (juxt identity meta) (query-symbols {:query/chapter :psionics})))
+
+(comment
+  (character-creation-steps db))
+
+(comment
+  (query-tables 'background-details (background-details db))
+  (query-tables 'conflict-table (conflict-table db)))
+
+(comment
+  (tables db)
+  (tables db {:table/kind :dice})
+  (tables db {:table/kind #{:lookup :reference}})
+  (tables db {:query/chapter :character-creation :table/kind :lookup}))
 
 (comment
   (page-tables db 9))

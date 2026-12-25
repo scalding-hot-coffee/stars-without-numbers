@@ -3,12 +3,6 @@
             [com.shc.stars-without-numbers.chapters.shared
              :refer [resource paragraphs prose table cell-value chapter-rules stat-table]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Systems
 
 (defn systems-rules
@@ -32,9 +26,6 @@
                                 "Environmental Hazards|Falling|Poisons|Diseases|"
                                 "Radiation|Hard Vacuum|System Quick Reference Sheet|Injury and Healing|"
                                 "The Combat Sequence|Acting In Combat|Hitting in Combat|Morale in Combat"))))
-
-(comment
-  (systems-rules db))
 
 (defn saving-throws
   "The three PC saves on page 46 and the NPC rule in the page 59 summary."
@@ -73,9 +64,6 @@
                :save/automatic-success succeed :save/default :save/mental
                :save/npc-base npc :save/npc-hit-dice-divisor 2 :save/npc-rounding :rounding/down})))
 
-(comment
-  (saving-throws db))
-
 (defn scene-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [46 46] :query/kind :entities
@@ -97,9 +85,6 @@
              db #"(?ms)^Scenes and Durations\n(.*?)^Saving Throws" prose)]
     (when-not rule (throw (ex-info "Missing Scenes and Durations" {:page 46})))
     (resource #'scene-rules rule)))
-
-(comment
-  (scene-rules db))
 
 (defn skill-check-rules
   {:query/book :stars-without-number :query/chapter :systems
@@ -137,9 +122,6 @@
     (when-not rule (throw (ex-info "Missing Skill Checks" {:page 47})))
     (resource #'skill-check-rules rule)))
 
-(comment
-  (skill-check-rules db))
-
 (defn aiding-a-skill-check
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [47 47] :query/kind :entities
@@ -165,9 +147,6 @@
     (when-not rule (throw (ex-info "Missing Aiding a Skill Check" {:page 47})))
     (resource #'aiding-a-skill-check rule)))
 
-(comment
-  (aiding-a-skill-check db))
-
 (defn opposed-skill-checks
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [47 47] :query/kind :entities
@@ -190,9 +169,6 @@
              #"roll (\d+d\d+) and add nothing")]
     (when-not rule (throw (ex-info "Missing Opposed Skill Checks" {:page 47})))
     (resource #'opposed-skill-checks rule)))
-
-(comment
-  (opposed-skill-checks db))
 
 (defn initiative-rules
   {:query/book :stars-without-number :query/chapter :systems
@@ -226,9 +202,6 @@
     (when-not rule (throw (ex-info "Missing Rounds and Initiative" {:page 48})))
     (resource #'initiative-rules rule)))
 
-(comment
-  (initiative-rules db))
-
 (defn attack-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [49 49] :query/kind :entities
@@ -261,9 +234,6 @@
     (when-not rule (throw (ex-info "Missing Hitting an Enemy" {:page 49})))
     (resource #'attack-rules rule)))
 
-(comment
-  (attack-rules db))
-
 (defn forced-movement-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [52 52] :query/kind :entities
@@ -287,9 +257,6 @@
              #"(\d+d\d+) is usually")]
     (when-not rule (throw (ex-info "Missing Forcing Enemy Movement" {:page 52})))
     (resource #'forced-movement-rules rule)))
-
-(comment
-  (forced-movement-rules db))
 
 (defn disarm-rules
   {:query/book :stars-without-number :query/chapter :systems
@@ -323,9 +290,6 @@
     (when-not rule (throw (ex-info "Missing Disarming a Foe" {:page 52})))
     (resource #'disarm-rules rule)))
 
-(comment
-  (disarm-rules db))
-
 (defn execution-attack-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [52 52] :query/kind :entities
@@ -358,9 +322,6 @@
     (when-not rule (throw (ex-info "Missing Execution Attacks" {:page 52})))
     (resource #'execution-attack-rules rule)))
 
-(comment
-  (execution-attack-rules db))
-
 (defn two-weapon-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [52 52] :query/kind :entities
@@ -387,9 +348,6 @@
              #"(?s)at least level-(\d+).*?suffers a (-\d+) penalty.*?gains a (\+\d+) bonus")]
     (when-not rule (throw (ex-info "Missing Two-Weapon Fighting" {:page 52})))
     (resource #'two-weapon-rules rule)))
-
-(comment
-  (two-weapon-rules db))
 
 (defn injury-rules
   {:query/book :stars-without-number :query/chapter :systems
@@ -428,9 +386,6 @@
     (when-not rule (throw (ex-info "Missing Injury, Death, and Healing" {:page 53})))
     (resource #'injury-rules rule)))
 
-(comment
-  (injury-rules db))
-
 (defn program-check-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [54 54] :query/kind :entities
@@ -462,9 +417,6 @@
     (when-not rule (throw (ex-info "Missing Executing the Hack" {:page 54})))
     (resource #'program-check-rules rule)))
 
-(comment
-  (program-check-rules db))
-
 (defn attribute-improvement-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [57 57] :query/kind :entities
@@ -486,9 +438,6 @@
              #"Each improvement adds (\+\d+)")]
     (when-not rule (throw (ex-info "Missing Purchase Improved Attributes" {:page 57})))
     (resource #'attribute-improvement-rules rule)))
-
-(comment
-  (attribute-improvement-rules db))
 
 (defn morale-rules
   {:query/book :stars-without-number :query/chapter :systems
@@ -513,9 +462,6 @@
     (when-not rule (throw (ex-info "Missing Morale in Combat" {:page 59})))
     (resource #'morale-rules rule)))
 
-(comment
-  (morale-rules db))
-
 (defn falling-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [58 58] :query/kind :entities
@@ -537,9 +483,6 @@
              #"suffer (\d+d\d+) damage")]
     (when-not rule (throw (ex-info "Missing Falling" {:page 58})))
     (resource #'falling-rules rule)))
-
-(comment
-  (falling-rules db))
 
 (defn poison-rules
   {:query/book :stars-without-number :query/chapter :systems
@@ -573,9 +516,6 @@
     (when-not rule (throw (ex-info "Missing Poisons" {:page 58})))
     (resource #'poison-rules rule)))
 
-(comment
-  (poison-rules db))
-
 (defn disease-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [58 58] :query/kind :entities
@@ -602,9 +542,6 @@
              #"TL(\d+) medical supplies.*?difficulty (\d+).*?difficulty (\d+)")]
     (when-not rule (throw (ex-info "Missing Diseases" {:page 58})))
     (resource #'disease-rules rule)))
-
-(comment
-  (disease-rules db))
 
 (defn radiation-rules
   {:query/book :stars-without-number :query/chapter :systems
@@ -637,9 +574,6 @@
     (when-not rule (throw (ex-info "Missing Radiation" {:page 58})))
     (resource #'radiation-rules rule)))
 
-(comment
-  (radiation-rules db))
-
 (defn vacuum-rules
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [58 58] :query/kind :entities
@@ -662,9 +596,6 @@
              #"suffer (\d+d\d+) damage")]
     (when-not rule (throw (ex-info "Missing Hard Vacuum" {:page 58})))
     (resource #'vacuum-rules rule)))
-
-(comment
-  (vacuum-rules db))
 
 (defn action-types
   "The four action types. The summary and the full rules disagree about dropping an item."
@@ -696,9 +627,6 @@
          #"(?ms)^(Main|Move|On Turn|Instant) Action (One per Turn|Any Amount[^\n]*)\n(.*?)(?=^(?:Main|Move|On Turn|Instant) Action (?:One per Turn|Any Amount)|\z)"
          prose)))
 
-(comment
-  (action-types db))
-
 (def ^:private total-defense-pattern
   #"^(.*already employed their Main Action\.) (They become immune to Shock damage for the round from melee weapons, regardless of their Armor Class,) (and gain a ([+-]\d+) bonus to their Armor Class until their next turn\.)$")
 
@@ -715,9 +643,6 @@
        db #"(?ms)^Common Actions in Combat\n(.*?)^Examples of Murder"
        #"(?ms)^([A-Z][A-Za-z ]+?) (Main|Instant|Move) Action\h*\n(.*?)(?=^[A-Z][A-Za-z ]+? (?:Main|Instant|Move) Action\h*$|\z)"
        prose))
-
-(comment
-  (combat-action-entries db))
 
 (defn combat-action-abilities
   "One grant per effect. The owning action supplies its timing, prerequisites and cost."
@@ -802,9 +727,6 @@
       (throw (ex-info "Incomplete or duplicate combat action abilities" {:ids (mapv :db/ident items)})))
     (resource #'combat-action-abilities :collection/items items)))
 
-(comment
-  (combat-action-abilities db))
-
 (defn combat-actions
   "Use the individual page 50 entries. Preserve the page 59 timing for dropping an item separately."
   {:query/book :stars-without-number :query/chapter :systems
@@ -842,9 +764,6 @@
            [(assoc ?facts :db/ident ?id :combat-action/name ?name :combat-action/abilities ?refs
                    :combat-action/type ?type :combat-action/description ?text) ?entry]]
          (combat-action-entries db) (:collection/items (combat-action-abilities db)) total-defense-pattern)))
-
-(comment
-  (combat-actions db))
 
 (defn class-advancement-rules
   "Common level gains. Class-specific additions are in class-abilities."
@@ -894,9 +813,6 @@
     (when-not rule (throw (ex-info "Missing advancement rules" {:pages [56 57]})))
     (resource #'class-advancement-rules rule)))
 
-(comment
-  (class-advancement-rules db))
-
 (defn focus-advancement-rules
   "Focus levels and the value of a first-level skill bonus during advancement."
   {:query/book :stars-without-number :query/chapter :systems
@@ -934,9 +850,6 @@
       (throw (ex-info "Missing focus advancement rules" {:page 57})))
     (resource #'focus-advancement-rules rule)))
 
-(comment
-  (focus-advancement-rules db))
-
 (defn skill-check-difficulties
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [47 47] :query/kind :table
@@ -956,9 +869,6 @@
              db #"(?ms)^Skill Check Difficulties\n(.*?)^48• Combat$"
              #"(?ms)^(\d+\+?) (.*?)(?=^\d+\+? |\z)" prose cell-value))))
 
-(comment
-  (skill-check-difficulties db))
-
 (defn hit-roll-modifiers
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [49 49] :query/kind :table
@@ -969,9 +879,6 @@
                   #"(?m)^(.+) ([+-]\d+)\h*$"
                   [:hit-roll/circumstance :hit-roll/modifier])))
 
-(comment
-  (hit-roll-modifiers db))
-
 (defn hacking-actions
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [55 55] :query/kind :table
@@ -981,9 +888,6 @@
       (stat-table db :lookup ["Common Hacking Actions" "Difficulty"]
                   #"(?m)^(.+) (\d+)\h*$"
                   [:hacking/action :hacking/difficulty])))
-
-(comment
-  (hacking-actions db))
 
 (defn hacking-modifiers
   {:query/book :stars-without-number :query/chapter :systems
@@ -1006,9 +910,6 @@
                  db #"(?m)^(Hacking Circumstances|Types of Systems) Modifier\n((?:.+ [+-]\d+\n)+)"
                  #"(?m)^(.+) ([+-]\d+)$"))))
 
-(comment
-  (hacking-modifiers db))
-
 (defn experience-table
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [56 56] :query/kind :table
@@ -1018,9 +919,6 @@
       (stat-table db :lookup ["Character Level" "Total Experience Required"]
                   #"(?m)^(\d+\+?) (.+)\h*$"
                   [:character/level :character/total-experience-required])))
-
-(comment
-  (experience-table db))
 
 (defn skill-point-costs
   {:query/book :stars-without-number :query/chapter :systems
@@ -1032,9 +930,6 @@
                   #"(?m)^(\d+) (\d+) (\d+)\h*$"
                   [:skill/level :skill/point-cost :skill/minimum-character-level])))
 
-(comment
-  (skill-point-costs db))
-
 (defn attribute-boost-costs
   {:query/book :stars-without-number :query/chapter :systems
    :query/pages [57 57] :query/kind :table
@@ -1044,6 +939,111 @@
       (stat-table db :lookup ["Attribute Boost" "Skill Point Cost" "Minimum Character Level"]
                   #"(?m)^(\w+) (\d+) (\d+)\h*$"
                   [:attribute/boost :attribute/skill-point-cost :attribute/minimum-character-level])))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (systems-rules db))
+
+(comment
+  (saving-throws db))
+
+(comment
+  (scene-rules db))
+
+(comment
+  (skill-check-rules db))
+
+(comment
+  (aiding-a-skill-check db))
+
+(comment
+  (opposed-skill-checks db))
+
+(comment
+  (initiative-rules db))
+
+(comment
+  (attack-rules db))
+
+(comment
+  (forced-movement-rules db))
+
+(comment
+  (disarm-rules db))
+
+(comment
+  (execution-attack-rules db))
+
+(comment
+  (two-weapon-rules db))
+
+(comment
+  (injury-rules db))
+
+(comment
+  (program-check-rules db))
+
+(comment
+  (attribute-improvement-rules db))
+
+(comment
+  (morale-rules db))
+
+(comment
+  (falling-rules db))
+
+(comment
+  (poison-rules db))
+
+(comment
+  (disease-rules db))
+
+(comment
+  (radiation-rules db))
+
+(comment
+  (vacuum-rules db))
+
+(comment
+  (action-types db))
+
+(comment
+  (combat-action-entries db))
+
+(comment
+  (combat-action-abilities db))
+
+(comment
+  (combat-actions db))
+
+(comment
+  (class-advancement-rules db))
+
+(comment
+  (focus-advancement-rules db))
+
+(comment
+  (skill-check-difficulties db))
+
+(comment
+  (hit-roll-modifiers db))
+
+(comment
+  (hacking-actions db))
+
+(comment
+  (hacking-modifiers db))
+
+(comment
+  (experience-table db))
+
+(comment
+  (skill-point-costs db))
 
 (comment
   (attribute-boost-costs db))

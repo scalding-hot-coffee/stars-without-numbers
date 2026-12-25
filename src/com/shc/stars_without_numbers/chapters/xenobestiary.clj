@@ -4,12 +4,6 @@
              :refer [resource prose dice-table running-head chapter-rules stat-table
                      roll-table column-rolls]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Xenobestiary
 
 (defn xenobestiary-rules
@@ -30,9 +24,6 @@
                                 "Alien Psychology and Lenses|Alien Social Structure|Alien Technology|Aliens in the Sector|"
                                 "Alien Motivation|Alien Player Characters"))))
 
-(comment
-  (xenobestiary-rules db))
-
 (defn reaction-table
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [193 193] :query/kind :table
@@ -40,9 +31,6 @@
   [db]
   (resource #'reaction-table
       (first (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)"))))
-
-(comment
-  (reaction-table db))
 
 (def ^:private npc-combat-query
   '[:find (distinct ?entry) .
@@ -81,9 +69,6 @@
                         :reference [:npc/combat "human-combat"]
                         :stop (when (= title "General NPC Type") "Specific Examples HD AC "))))))
 
-(comment
-  (npcs db))
-
 (defn human-combat
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [195 195] :query/kind :entities
@@ -92,9 +77,6 @@
   (resource #'human-combat :collection/items
     (d/q npc-combat-query (mapcat :table/rows (:table/tables (npcs db)))
          #"(\d+)\+" #"(\d+)m" #"\+(\d+) x (\d+)")))
-
-(comment
-  (human-combat db))
 
 (defn expert-system-levels
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -105,9 +87,6 @@
       (stat-table db :lookup ["Level" "HD" "Atk." "Skill" "Save" "Cost"]
                   #"(?m)^(\d+) (\S+) (\S+) (\S+) (.+) (\S+)\h*$"
                   [:expert-system/level :expert-system/hd :expert-system/attack :expert-system/skill :expert-system/save :expert-system/cost])))
-
-(comment
-  (expert-system-levels db))
 
 (defn robots
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -120,9 +99,6 @@
                   [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves :npc/cost]
                   :reference [:npc/combat "robot-combat"])))
 
-(comment
-  (robots db))
-
 (defn robot-combat
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [197 197] :query/kind :entities
@@ -131,9 +107,6 @@
   (resource #'robot-combat :collection/items
     (d/q npc-combat-query (:table/rows (robots db))
          #"(\d+)\+" #"(\d+)m" #"\+(\d+) x (\d+)")))
-
-(comment
-  (robot-combat db))
 
 (defn beasts
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -146,9 +119,6 @@
                   [:npc/name :npc/hd :npc/ac :npc/attack :npc/damage :npc/move :npc/morale :npc/skills :npc/saves]
                   :reference [:npc/combat "beast-combat"])))
 
-(comment
-  (beasts db))
-
 (defn beast-combat
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [200 200] :query/kind :entities
@@ -157,9 +127,6 @@
   (resource #'beast-combat :collection/items
     (d/q npc-combat-query (:table/rows (beasts db))
          #"(\d+)\+" #"(\d+)m" #"\+(\d+) x (\d+)")))
-
-(comment
-  (beast-combat db))
 
 (defn creature-tables
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -170,9 +137,6 @@
   (resource #'creature-tables :table/tables
       (roll-table db #"(?m)^(d\d+) (Basic Animal Features|Harmful Discharges|Alien Body Traits|Social Structure)\n((?:\d+(?:-\d+)? .+\n)+)")))
 
-(comment
-  (creature-tables db))
-
 (defn beast-body-table
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [201 201] :query/kind :table
@@ -181,9 +145,6 @@
   [db]
   (resource #'beast-body-table :table/tables
       (column-rolls db 201 "beast" #{"Body Plan" "Predator"})))
-
-(comment
-  (beast-body-table db))
 
 (defn poison-table
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -205,9 +166,6 @@
                    db #"(?ms)^(d6) Poison Onset Duration\n(.*?)^You can roll"
                    #"(?ms)^(\d) (.*?)\s(Instant|1(?:d6)? \w+) (1(?:0|d6)? \w+)$" #"\s+")
                   "Onset" "Duration")))
-
-(comment
-  (poison-table db))
 
 (defn alien-lenses
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -231,9 +189,6 @@
                                 :lens/description ?description) ?entry]]
                    db #"(?ms)^(d20) Lens d20 Lens\n((?:\d[^\n]+\n)+)(.*?)^Aliens •207"
                    #"(\d+) (\w+)" running-head #"(?ms)^([A-Z]\w+)\n(.*?)(?=^[A-Z]\w+$|\z)" prose))))
-
-(comment
-  (alien-lenses db))
 
 (defn creature-poison-rules
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -265,9 +220,6 @@
     (when-not rule (throw (ex-info "Missing Styling the Beast" {:page 201})))
     (resource #'creature-poison-rules rule)))
 
-(comment
-  (creature-poison-rules db))
-
 (defn poison-effects
   "The first d6 selects an effect. Repeating damage uses the separately rolled onset."
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -291,9 +243,6 @@
            [(assoc ?facts :table/roll ?roll :poison/effect ?text) ?entry]]
          (:table/rows (poison-table db))
          #"(\d+d\d+) dmg per (onset) interval" #"[A-Za-z]+")))
-
-(comment
-  (poison-effects db))
 
 (defn poison-intervals
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -319,9 +268,6 @@
          (:table/rows (poison-table db)) [:poison/onset :poison/duration]
          #"(\d+|1d6) (round|minute|hour|day)s?")))
 
-(comment
-  (poison-intervals db))
-
 (defn npc-effort-rules
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [195 195] :query/kind :entities
@@ -343,9 +289,6 @@
              (:sections/items (xenobestiary-rules db)))]
     (when-not rule (throw (ex-info "Missing Psychics and Special Traits" {:page 195})))
     (resource #'npc-effort-rules rule)))
-
-(comment
-  (npc-effort-rules db))
 
 (defn swarm-rules
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -374,6 +317,63 @@
              (:sections/items (xenobestiary-rules db)))]
     (when-not rule (throw (ex-info "Missing Swarms" {:page 200})))
     (resource #'swarm-rules rule)))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (xenobestiary-rules db))
+
+(comment
+  (reaction-table db))
+
+(comment
+  (npcs db))
+
+(comment
+  (human-combat db))
+
+(comment
+  (expert-system-levels db))
+
+(comment
+  (robots db))
+
+(comment
+  (robot-combat db))
+
+(comment
+  (beasts db))
+
+(comment
+  (beast-combat db))
+
+(comment
+  (creature-tables db))
+
+(comment
+  (beast-body-table db))
+
+(comment
+  (poison-table db))
+
+(comment
+  (alien-lenses db))
+
+(comment
+  (creature-poison-rules db))
+
+(comment
+  (poison-effects db))
+
+(comment
+  (poison-intervals db))
+
+(comment
+  (npc-effort-rules db))
 
 (comment
   (swarm-rules db))

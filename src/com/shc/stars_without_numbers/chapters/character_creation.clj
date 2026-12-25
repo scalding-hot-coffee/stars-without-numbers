@@ -6,12 +6,6 @@
              :refer [page-runs normalize-label resource paragraphs prose table dice-table
                      label-ident level-query level-pattern section-query]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Character Creation ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; Book order: Summary of Character Creation / Attributes / Skills /
@@ -38,9 +32,6 @@
                [(?clean ?body) ?description]]
              db pattern prose)]
     {:resource/name title :resource/description description :source/description-page page}))
-
-(comment
-  (introduction db (:character-creation-steps introductions)))
 
 (defn character-creation-steps
   "Numbered steps and their full descriptions across printed pages 4–5."
@@ -169,10 +160,6 @@
               (assoc (introduction db (:character-creation-steps introductions))
                      :sequence/steps steps))))
 
-(comment
-  (character-creation-steps db)
-  (:sequence/steps (character-creation-steps db)))
-
 (defn attribute-effects-table
   "Attribute effect rows, keyed by normalized section title and column header."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -274,9 +261,6 @@
                [(hash-map :db/ident ?id ?attribute-key ?attribute ?affects-key ?affects) ?entry]]
              db "Attributes" "Attribute" "Affects...."))))
 
-(comment
-  (attribute-effects-table db))
-
 (defn attribute-score-range
   "Inclusive score values for a single score or range. Accepts hyphen,
    en dash and em dash; returns a vector even for a single score."
@@ -288,9 +272,6 @@
     (when-not (and lower upper (<= lower upper))
       (throw (ex-info "Invalid attribute score range" {:text text})))
     (vec (range lower (inc upper)))))
-
-(comment
-  (attribute-score-range "4–7"))
 
 (defn attribute-modifier-table
   "Expanded integer score/modifier rows, keyed by section title and headers."
@@ -386,9 +367,6 @@
                [(hash-map ?score-key ?score ?modifier-key ?modifier) ?entry]]
              db "Attributes" "Attribute Score" "Modifier" #(boolean (re-matches #"[+-]\d+" %))))))
 
-(comment
-  (attribute-modifier-table db))
-
 (defn skill-level-table
   "Skill levels as integers with their descriptions from printed page 7."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -482,9 +460,6 @@
                [(hash-map :skill/level ?level :skill/description ?description) ?entry]]
              db "Skills" "Skill Level" #"Level-(\d+)"))))
 
-(comment
-  (skill-level-table db))
-
 (def ^:private skill-list-query
   '[:find [?parent (distinct ?skill)]
     :in $ ?side? ?label?
@@ -572,9 +547,6 @@
               (assoc (introduction db (:skills introductions))
                      :resource/key key :collection/items items))))
 
-(comment
-  (skills db))
-
 (defn psychic-skills
   "Psychic skills listed after the Psychic Skills heading on printed page 8."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -585,9 +557,6 @@
     (resource #'psychic-skills
               (assoc (introduction db (:psychic-skills introductions))
                      :resource/key key :collection/items items))))
-
-(comment
-  (psychic-skills db))
 
 (defn background-table
   "The background table on printed page 9, with :table/die and a set of :table/rows."
@@ -692,9 +661,6 @@
                                 ?description-key ?description) ?entry]]
                    db "Choosing a Background" "d20" "Background" #"^[.,]\s+"))))
 
-(comment
-  (background-table db))
-
 (defn attribute-growth-rules
   "Page 9 Growth rules. The split bonus may go to two distinct eligible
    attributes or entirely to one, subject to the maximum."
@@ -791,14 +757,8 @@
               (merge (introduction db (:attribute-growth-rules introductions))
                      rule))))
 
-(comment
-  (attribute-growth-rules db))
-
 (defn quick-skill-actions [labels]
   (mapv (fn [label] {:action/ref (label-ident "training" label)}) labels))
-
-(comment
-  (quick-skill-actions ["Shoot or Trade-0" "Pilot-0"]))
 
 (defn background-details
   "Backgrounds on printed pages 10–15. The d20 and quick tables reference these profiles."
@@ -930,16 +890,10 @@
               (assoc (introduction db (:background-details introductions))
                      :collection/items items))))
 
-(comment
-  (background-details db))
-
 (defn- combat-skill-names [growth]
   (let [[_ names] (re-find #"“Any Combat” mean that you can pick either ([^.]+?) as you choose"
                            (:resource/description growth))]
     (set (str/split names #", (?:or )?"))))
-
-(comment
-  (combat-skill-names (attribute-growth-rules db)))
 
 (def ^:private class-section
   #"(?ms)^Character Classes •17\h*\n(.*?)^Choosing A Class and Focus$")
@@ -1074,9 +1028,6 @@
       (throw (ex-info "Incomplete or duplicate class abilities" {:ids (mapv :db/ident items)})))
     (resource #'class-abilities :collection/items items)))
 
-(comment
-  (class-abilities db))
-
 (def ^:private class-ability-refs
   '[:find (distinct ?ref) .
     :in [?grant ...] ?class
@@ -1107,9 +1058,6 @@
                         :class/abilities ?abilities) ?entry]]
            db class-section class-pattern ability-heading prose class-ability-refs
            (:collection/items (class-abilities db)))))
-
-(comment
-  (partial-classes db))
 
 (defn classes
   "Primary classes and advancement. Apply HP grants to the base die only.
@@ -1161,9 +1109,6 @@
               (assoc (introduction db (:classes introductions))
                      :collection/items items))))
 
-(comment
-  (classes db))
-
 (def ^:private bonus-skill-pattern #"^Gain ([^.]+?) as a bonus(?: skill)?\.")
 
 (defn- focus-profiles [db]
@@ -1207,9 +1152,6 @@
        db #"(?ms)^The Focus List\n(.*?)^PCs and Languages$"
        #"(?ms)^([A-Z]\w*(?: [A-Z]\w+)*)\h*\n(.*?)(?=^(?:[A-Z]\w*(?: [A-Z]\w+)*\h*$|Foci •|22•)|\z)"
        #"(?m)^Level \d+: " level-query level-pattern prose))
-
-(comment
-  (focus-profiles db))
 
 ;; Build the shared page 8 index once per query, before expanding the outcomes.
 (def ^:private skill-catalog-query
@@ -1261,9 +1203,6 @@
              (:resource/description (introduction db (:foci introductions))))]
     (when-not rule (throw (ex-info "Missing focus selection rules" {:page 19})))
     (resource #'focus-selection-rules rule)))
-
-(comment
-  (focus-selection-rules db))
 
 (defn focus-benefits
   "One ability per independent grant on pages 20–23, ordered within its level.
@@ -1741,9 +1680,6 @@
       (throw (ex-info "Missing or duplicate focus abilities" {:count (count items)})))
     (resource #'focus-benefits :collection/items items)))
 
-(comment
-  (focus-benefits db))
-
 (defn foci
   "Focus descriptions and integer levels. Unique Gift has no level entries."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -1768,9 +1704,6 @@
     (resource #'foci
               (assoc (introduction db (:foci introductions))
                      :collection/items items))))
-
-(comment
-  (foci db))
 
 ;; The melee catalog groups weapons by size and technology (p. 68).
 ;; Knives are small, swords and spears medium. Monoblades and thermal wires
@@ -1877,9 +1810,6 @@
               (assoc (introduction db (:equipment-packages introductions))
                      :collection/items items))))
 
-(comment
-  (equipment-packages db))
-
 (defn class-and-style-table
   "Quick creation d8, including the six scores and signed modifiers."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -1917,9 +1847,6 @@
                    #"(\d+) \(([+-]\d+)\)" #" " normalize-label)
                   "Str" "Dex" "Con" "Int" "Wis" "Cha" "HP" "Atk. Bon.")))
 
-(comment
-  (class-and-style-table db))
-
 (defn background-skills-table
   "Quick creation d20. Keep choices such as Shoot or Trade-0 intact."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -1941,9 +1868,6 @@
                      [(hash-map :background/ref ?background-id :table/roll ?roll :background/quick-actions ?actions
                                 :background/name ?name :background/quick-skills ?skills) ?entry]]
                    db #"(?m)^(d\d+) Background Skills\n((?:\d.+\n)+)" #"(?m)^(\d+) (\w+) (.+)$" #"[,.] "))))
-
-(comment
-  (background-skills-table db))
 
 (defn psychic-skill-table
   "Quick creation d6."
@@ -1969,9 +1893,6 @@
                    db #"(?m)^(d\d+) Psychic Skill\n((?:\d.+\n)+)" #"(?m)^(\d) (\w+)-(\d+), (.+)$"))
              :class/ref :class/psychic
              :psychic/selection :ability/psychic-bonus-skills)))
-
-(comment
-  (psychic-skill-table db))
 
 (defn quick-focus-table
   "The d6 for each style. Psychics receive one focus per roll, others two."
@@ -2013,9 +1934,6 @@
                  db page-runs #(not= % "Class") #(and (string? %) (not (str/starts-with? % "Now roll")))
                  #(re-matches #"(\w+) \((\w+)\)" %)))))
 
-(comment
-  (quick-focus-table db))
-
 (defn bonus-skill-table
   "The last d20 outcome is an upgrade instead of a named skill."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -2041,9 +1959,6 @@
                             [(com.shc.stars-without-numbers.chapters.shared/label-ident "training" ?result) ?action]
                             [(hash-map :table/roll ?roll :table/action ?action :table/result ?result) ?entry]))]
                    db #"(?m)^(d\d+) Bonus Skill\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+)$" #"(\w+): (.+)"))))
-
-(comment
-  (bonus-skill-table db))
 
 (defn training-actions
   "Character creation only. A fixed quick skill, a gain and an upgrade
@@ -2143,9 +2058,6 @@
                :training/maximum-rolls 3 :training/roll-from #{:background/growth :background/learning}
                :training/quick-includes-free? true})))
 
-(comment
-  (training-actions db))
-
 (defn character-creation-rules
   "Explanations, examples and sidebars, excluding the separate game tables."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -2190,23 +2102,6 @@
 
                      :else (paragraphs s))))))
 
-(comment
-  (character-creation-rules db))
-
-(comment
-  ;; In the published database, follow each roll to its full profile.
-  (d/q '[:find ?roll ?name ?blurb ?description
-         :where
-         [?table :table/name "Background"]
-         [?table :table/rows ?rows]
-         [?rows :schema/items ?row]
-         [?row :table/roll ?roll]
-         [?row :background/description ?blurb]
-         [?row :background/ref ?profile]
-         [?profile :background/name ?name]
-         [?profile :background/description ?description]]
-       db))
-
 (defn quick-focus-choices
   "Resolve printed choices to the catalogs. Preserve position and the two page 27 aliases."
   {:query/book :stars-without-number :query/chapter :character-creation
@@ -2242,6 +2137,111 @@
                    :focus-choice/index ?position :focus-choice/label ?label :focus-choice/focus ?id) ?entry]]
          (:table/tables (quick-focus-table db)) (:collection/items (foci db))
          (:collection/items (skills db)) #"/")))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (introduction db (:character-creation-steps introductions)))
+
+(comment
+  (character-creation-steps db)
+  (:sequence/steps (character-creation-steps db)))
+
+(comment
+  (attribute-effects-table db))
+
+(comment
+  (attribute-score-range "4–7"))
+
+(comment
+  (attribute-modifier-table db))
+
+(comment
+  (skill-level-table db))
+
+(comment
+  (skills db))
+
+(comment
+  (psychic-skills db))
+
+(comment
+  (background-table db))
+
+(comment
+  (attribute-growth-rules db))
+
+(comment
+  (quick-skill-actions ["Shoot or Trade-0" "Pilot-0"]))
+
+(comment
+  (background-details db))
+
+(comment
+  (combat-skill-names (attribute-growth-rules db)))
+
+(comment
+  (class-abilities db))
+
+(comment
+  (partial-classes db))
+
+(comment
+  (classes db))
+
+(comment
+  (focus-profiles db))
+
+(comment
+  (focus-selection-rules db))
+
+(comment
+  (focus-benefits db))
+
+(comment
+  (foci db))
+
+(comment
+  (equipment-packages db))
+
+(comment
+  (class-and-style-table db))
+
+(comment
+  (background-skills-table db))
+
+(comment
+  (psychic-skill-table db))
+
+(comment
+  (quick-focus-table db))
+
+(comment
+  (bonus-skill-table db))
+
+(comment
+  (training-actions db))
+
+(comment
+  (character-creation-rules db))
+
+(comment
+  ;; In the published database, follow each roll to its full profile.
+  (d/q '[:find ?roll ?name ?blurb ?description
+         :where
+         [?table :table/name "Background"]
+         [?table :table/rows ?rows]
+         [?rows :schema/items ?row]
+         [?row :table/roll ?roll]
+         [?row :background/description ?blurb]
+         [?row :background/ref ?profile]
+         [?profile :background/name ?name]
+         [?profile :background/description ?description]]
+       db))
 
 (comment
   (quick-focus-choices db))

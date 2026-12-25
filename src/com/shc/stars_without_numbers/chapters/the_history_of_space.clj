@@ -3,12 +3,6 @@
             [com.shc.stars-without-numbers.chapters.shared
              :refer [resource prose running-head chapter-rules]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; The History of Space
 
 (defn the-history-of-space-rules
@@ -22,9 +16,6 @@
                            (str "THE HISTORY OF SPACE|In the Beginning|The First Wave of Colonization|Retrenchment and the Mandate|"
                                 "MES and the Psionic Authority|First Contacts|Pretech, Psitech, and the Gates|The Second Wave|"
                                 "The Scream and the Silence|The Silence Ends|A Timeline of the Future"))))
-
-(comment
-  (the-history-of-space-rules db))
 
 (defn timeline
   {:query/book :stars-without-number :query/chapter :the-history-of-space
@@ -49,6 +40,15 @@
            (into (sorted-map))
            vals
            vec)))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (the-history-of-space-rules db))
 
 (comment
   (timeline db))

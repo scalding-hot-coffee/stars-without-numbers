@@ -4,12 +4,6 @@
              :refer [resource prose table label-ident cell-value running-head chapter-rules
                      stat-table]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Factions
 
 (defn factions-rules
@@ -28,9 +22,6 @@
                                 "Creating PC Factions|Adventures and Factions|Example Factions|An Example of Faction Play|"
                                 "Turn One|Turn Two|Turn Three"))))
 
-(comment
-  (factions-rules db))
-
 (defn faction-ratings
   {:query/book :stars-without-number :query/chapter :factions
    :query/pages [217 217] :query/kind :table
@@ -40,9 +31,6 @@
       (stat-table db :lookup ["Rating" "XP Cost" "Hit Point Value"]
                   #"(?m)^(\d+) (\S+) (\d+)\h*$"
                   [:faction/rating :faction/xp-cost :faction/hit-point-value])))
-
-(comment
-  (faction-ratings db))
 
 (defn faction-assets
   "All three asset categories. Keep unpriced and exceptional assets."
@@ -71,9 +59,6 @@
              db #"(?m)^(Cunning|Force|Wealth) (\d)\n((?:.+ [\d*-]+ [\d*]+ \d .+\n)+)"
              #"(?m)^(.+?) ([\d*-]+) ([\d*]+) (\d) (Special Forces|Logistics Facility|Special|Facility|Starship|Spaceship|Military Unit|Tactic|Vehicle|Extended Theater) (.+?) (None|Special|\dd\d+(?:[+-]\d)?(?: damage\.?)?(?: \*)?)([ ASP,-]*)$"
              cell-value))))
-
-(comment
-  (faction-assets db))
 
 (defn asset-combat
   {:query/book :stars-without-number :query/chapter :factions
@@ -114,9 +99,6 @@
          (:table/rows (faction-assets db))
          #"(?i)(\w+) vs\.? (\w+),? (\d+d\d+(?:[+-]\d+)?|special)(?: damage)?(?: \*)?"
          #"^(\d+d\d+(?:[+-]\d+)?)" label-ident)))
-
-(comment
-  (asset-combat db))
 
 (defn faction-tags
   {:query/book :stars-without-number :query/chapter :factions
@@ -185,9 +167,6 @@
            db #"(?ms)^Faction Tags\n(.*?)^226•" running-head
            #"(?ms)^([A-Z]\w*(?: [A-Z]\w+)*)\n(.*?)^Effect: (.*?)(?=^[A-Z]\w*(?: [A-Z]\w+)*$|\z)" prose)))
 
-(comment
-  (faction-tags db))
-
 (defn example-factions
   {:query/book :stars-without-number :query/chapter :factions
    :query/pages [227 227] :query/kind :entities
@@ -214,9 +193,6 @@
                         :faction/hit-points ?health :faction/assets ?assets :faction/tags ?tags) ?entry]]
            db #"(?ms)^Example Factions\n(.*?)^228•"
            #"(?ms)^([A-Z][A-Za-z ]+)\n(.*?)^Attributes: Force (\d+), Cunning (\d+), Wealth (\d+)\nHit Points: (\d+)\nAssets: (.*?)^Tags: ([^\n]+)" prose)))
-
-(comment
-  (example-factions db))
 
 (defn faction-turn-rules
   {:query/book :stars-without-number :query/chapter :factions
@@ -249,9 +225,6 @@
              (:sections/items (factions-rules db)))]
     (when-not rule (throw (ex-info "Missing The Faction Turn" {:page 213})))
     (resource #'faction-turn-rules rule)))
-
-(comment
-  (faction-turn-rules db))
 
 (defn faction-actions
   {:query/book :stars-without-number :query/chapter :factions
@@ -300,9 +273,6 @@
          (:sections/items (factions-rules db))
          #"([A-Z][a-z]+(?: [A-Z][A-Za-z/]+)*): (.*?)(?= [A-Z][a-z]+(?: [A-Z][A-Za-z/]+)*: |\z)")))
 
-(comment
-  (faction-actions db))
-
 (defn special-asset-attacks
   {:query/book :stars-without-number :query/chapter :factions
    :query/pages [218 219] :query/kind :entities
@@ -341,9 +311,6 @@
          (:collection/items (asset-combat db)) (:sections/items (factions-rules db))
          #"([A-Z][a-z]+(?: [A-Z][a-z]+)*) ?: (.*?)(?= [A-Z][a-z]+(?: [A-Z][a-z]+)* ?: |\z)")))
 
-(comment
-  (special-asset-attacks db))
-
 (defn faction-tag-assets
   "Assets granted outside the ordinary rating tables."
   {:query/book :stars-without-number :query/chapter :factions
@@ -380,9 +347,6 @@
          #"(?s)Once per turn.*?extra (d\d+) on an attack or defense.*?either a (.*?) or (.*?), determined"
          label-ident)))
 
-(comment
-  (faction-tag-assets db))
-
 (defn example-faction-assets
   "Join the printed holdings to an asset by name, department and rating."
   {:query/book :stars-without-number :query/chapter :factions
@@ -414,6 +378,42 @@
          (:collection/items (example-factions db))
          (concat (:collection/items (asset-combat db)) (:collection/items (faction-tag-assets db)))
          (:collection/items (faction-tags db)) #", | and " #"(.+?)/\s*(\w+) (\d+)")))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (factions-rules db))
+
+(comment
+  (faction-ratings db))
+
+(comment
+  (faction-assets db))
+
+(comment
+  (asset-combat db))
+
+(comment
+  (faction-tags db))
+
+(comment
+  (example-factions db))
+
+(comment
+  (faction-turn-rules db))
+
+(comment
+  (faction-actions db))
+
+(comment
+  (special-asset-attacks db))
+
+(comment
+  (faction-tag-assets db))
 
 (comment
   (example-faction-assets db))

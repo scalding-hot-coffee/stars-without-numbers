@@ -3,7 +3,7 @@
 ## Authoring queries
 
 - Keep one public function per book subsection in its defining `chapters.<chapter>` namespace. Each discoverable query takes `[db]`. Tag its var with `:query/book`, `:query/chapter`, `:query/kind` and inclusive printed `:query/pages` where available. Navigation helpers take zero-based PDF indexes.
-- Keep the connection and db setup in a top-level `comment` and a runnable invocation immediately below each query. Use `query-vars` to discover queries.
+- Group top-level `comment` blocks at the end of each namespace. Put connection and db setup first, then a runnable example for each function in declaration order, then connection cleanup. Use `query-vars` to discover queries.
 - Keep book discovery, navigation and existing call aliases in `chapters.clj`. Require each new chapter there and add it to `chapter-namespaces`. New subsection functions are discovered automatically. Keep common PDF and table helpers in `chapters.shared`. Avoid dependencies between chapters when their results can be joined by reference.
 - Use `(ch/query-symbols {})` for qualified names carrying Var metadata and `(ch/query-vars {})` for callable Vars. Both take the same metadata filters. Test uniqueness, symbol resolution and unchanged output after moving code. Store the defining Var's qualified symbol with `(symbol query)` in `:resource/query`. Check that it resolves to the same Var after an EDN round trip and database reopen.
 - When prose and a table use different headings, preserve both and scope corrections to that subsection. Check a one-to-many heading such as Drive upgrades against each original catalog row.

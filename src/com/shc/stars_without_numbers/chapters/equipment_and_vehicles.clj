@@ -3,12 +3,6 @@
             [com.shc.stars-without-numbers.chapters.shared
              :refer [resource prose table cell-value chapter-rules stat-table]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Equipment and Vehicles
 
 (defn equipment-and-vehicles-rules
@@ -31,9 +25,6 @@
                                 "Drone Types and Statistics|Drone Fittings and Repair|Cyberware|Artifacts|"
                                 "Artifact Armor|Artifact Weaponry|Artifact Equipment|Modding and Building Equipment|"
                                 "Installing Mods|Mods and Maintenance|Building Conventional Gear|Sample Mods"))))
-
-(comment
-  (equipment-and-vehicles-rules db))
 
 (defn encumbrance-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -72,9 +63,6 @@
     (when-not rule (throw (ex-info "Missing Encumbrance" {:page 61})))
     (resource #'encumbrance-rules rule)))
 
-(comment
-  (encumbrance-rules db))
-
 (defn burst-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [66 66] :query/kind :entities
@@ -99,9 +87,6 @@
              #"\+(\d+) bonus to hit and damage")]
     (when-not rule (throw (ex-info "Missing Burst Mode" {:page 66})))
     (resource #'burst-rules rule)))
-
-(comment
-  (burst-rules db))
 
 (defn suppression-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -131,9 +116,6 @@
     (when-not rule (throw (ex-info "Missing Heavy Weapons" {:page 69})))
     (resource #'suppression-rules rule)))
 
-(comment
-  (suppression-rules db))
-
 (defn armor-items
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [65 65] :query/kind :table
@@ -158,9 +140,6 @@
              db #"(?ms)^Armor Type Armor Class Cost Enc. Tech Level\n(.*?)^66•"
              #"(?ms)^(\w+ Armor)\n(.*?)(?=^\w+ Armor$|\z)"
              #"(?m)^(.+?) (\d+(?:/\+1 bonus)?) ([\d,]+) (\d+) (\d+)$" cell-value))))
-
-(comment
-  (armor-items db))
 
 (defn armor-effects
   "Shield and Force Pavis share the shield rules. Primitive suits have only a category description."
@@ -210,9 +189,6 @@
          (:table/rows (armor-items db)) (:sections/items (equipment-and-vehicles-rules db))
          #"^(?:An? |The )?“?" #"(\d+)/\+(\d+) bonus")))
 
-(comment
-  (armor-effects db))
-
 (defn ranged-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [67 67] :query/kind :table
@@ -223,9 +199,6 @@
                   #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\w+) (\d+) (\d+)\h*$"
                   [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/attribute :weapon/enc :weapon/tl]
                   :reference [:weapon/ref "weapon"])))
-
-(comment
-  (ranged-weapons db))
 
 (defn- weapon-descriptions
   "Some printed paragraphs cover several weapons. The melee sizes apply to both tech levels."
@@ -249,9 +222,6 @@
         "semi-auto pistol" "semi-automatic pistols "
         "mag rifle" "mag weaponry " "mag pistol" "mag weaponry " "spike thrower" "mag weaponry "
         "laser rifle" "laser pistols and laser rifles " "plasma projector" "thermal pistols "}))
-
-(comment
-  (weapon-descriptions (:table/rows (ranged-weapons db)) (:sections/items (equipment-and-vehicles-rules db))))
 
 (defn ranged-weapon-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -284,9 +254,6 @@
                               (:sections/items (equipment-and-vehicles-rules db)))
          #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([*]?)" cell-value)))
 
-(comment
-  (ranged-weapon-effects db))
-
 (defn melee-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [68 68] :query/kind :table
@@ -297,9 +264,6 @@
                   #"(?m)^(.+?) (\dd\S+) (.+) (Str(?:/Dex)?) (\S+) (\S+) (\S+)\h*$"
                   [:weapon/name :weapon/damage :weapon/shock :weapon/attribute :weapon/cost :weapon/enc :weapon/tl]
                   :reference [:weapon/ref "weapon"])))
-
-(comment
-  (melee-weapons db))
 
 (defn melee-weapon-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -331,9 +295,6 @@
                               (:sections/items (equipment-and-vehicles-rules db)))
          #"(\d+) points?/AC (\d+)")))
 
-(comment
-  (melee-weapon-effects db))
-
 (defn heavy-weapons
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [69 69] :query/kind :table
@@ -344,9 +305,6 @@
                   #"(?m)^(.+?) (\dd\S+) ([\d,]+/[\d,]+) ([\d,]+) (\S+) (\S+) (\S+) (\d+)\h*$"
                   [:weapon/name :weapon/damage :weapon/range :weapon/cost :weapon/magazine :weapon/enc :weapon/attribute :weapon/tl]
                   :reference [:weapon/ref "weapon"])))
-
-(comment
-  (heavy-weapons db))
 
 (defn heavy-weapon-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -372,9 +330,6 @@
          (weapon-descriptions (:table/rows (heavy-weapons db))
                               (:sections/items (equipment-and-vehicles-rules db)))
          #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([#]?)" cell-value)))
-
-(comment
-  (heavy-weapon-effects db))
 
 (defn general-equipment
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -406,9 +361,6 @@
                  #"(?m)^([A-Za-z ]+) (Cost(?:/Dose)?) Enc\. TL\n((?:.+ [\d/]+\n)+)"
                  #"(?m)^(.+) (\S+) (\S+) (\S+)$" cell-value
                  #(mapv prose (re-seq #"(?ms)^(?:Some encumbrance entries.*?hindrance\.|Other entries are marked.*?another Main Action\.)" %))))))
-
-(comment
-  (general-equipment db))
 
 (defn equipment-effects
   "Non-pharmaceutical catalog definitions. Paired tech levels share one printed description.
@@ -484,9 +436,6 @@
           "Rations, 1 day" "Rations" "Rope, 20 meters" "Rope"}
          #"/" cell-value)))
 
-(comment
-  (equipment-effects db))
-
 (defn lifestyle-costs
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [77 77] :query/kind :table
@@ -495,9 +444,6 @@
   (resource #'lifestyle-costs
       (stat-table db :lookup ["Lifestyle" "Cost/day"] #"(?m)^(\w+) ([\d,]+)$"
                   [:lifestyle/name :lifestyle/cost-per-day])))
-
-(comment
-  (lifestyle-costs db))
 
 (defn employee-wages
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -509,9 +455,6 @@
                   [:employee/name :employee/wage-per-day]
                   :note-pattern #"(?s)The prices to the right reflect daily\s+wages for NPCs.*?professional skills\.")))
 
-(comment
-  (employee-wages db))
-
 (defn service-costs
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [77 77] :query/kind :table
@@ -520,9 +463,6 @@
   (resource #'service-costs
       (stat-table db :lookup ["Service" "Cost"] #"(?m)^(.+) ([\d,]+(?:/\w+)?)$"
                   [:service/name :service/cost])))
-
-(comment
-  (service-costs db))
 
 (defn vehicles
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -535,9 +475,6 @@
                   [:vehicle/name :vehicle/cost :vehicle/speed :vehicle/armor :vehicle/hp :vehicle/crew :vehicle/tonnage :vehicle/tl]
                   :reference [:db/ident "vehicle"])))
 
-(comment
-  (vehicles db))
-
 (defn drones
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [80 80] :query/kind :table
@@ -548,9 +485,6 @@
                   #"(?m)^(.+) ([\d,]+) (\d+) (\d+) (\d+) (\d+) (\d+ k?m) (\d+)\h*$"
                   [:drone/model :drone/cost :drone/fittings :drone/ac :drone/enc :drone/hp :drone/range :drone/tl]
                   :reference [:drone/ref "drone"])))
-
-(comment
-  (drones db))
 
 (defn drone-fittings
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -563,9 +497,6 @@
                   [:drone-fitting/name :drone-fitting/cost :drone-fitting/tl]
                   :reference [:drone-fitting/ref "drone-fitting"])))
 
-(comment
-  (drone-fittings db))
-
 (defn cyberware
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [83 83] :query/kind :table
@@ -576,9 +507,6 @@
                   #"(?m)^(.+?) ([\d,]+) (\S+) (\d+) (.+)\h*$"
                   [:cyberware/name :cyberware/cost :cyberware/strain :cyberware/tl :cyberware/effect]
                   :reference [:cyberware/ref "cyberware"])))
-
-(comment
-  (cyberware db))
 
 (defn vehicle-combat-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -615,9 +543,6 @@
     (when-not rule (throw (ex-info "Missing Vehicle Statistics and Combat" {:page 78})))
     (resource #'vehicle-combat-rules rule)))
 
-(comment
-  (vehicle-combat-rules db))
-
 (defn vehicle-mounts
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [78 78] :query/kind :entities
@@ -647,9 +572,6 @@
                    :mount/single-gunner-for-all? ?single :mount/nose-skill-with-approval :skill/pilot) ?entry]]
          (:table/rows (vehicles db)) (:sections/items (equipment-and-vehicles-rules db)))))
 
-(comment
-  (vehicle-mounts db))
-
 (defn drone-ranges
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [80 80] :query/kind :entities
@@ -668,9 +590,6 @@
            [(dissoc ?row :drone/ref) ?source]
            [(assoc ?source :db/ident ?drone :range/meters ?meters) ?entry]]
          (:table/rows (drones db)) #"(\d+) (km|m)")))
-
-(comment
-  (drone-ranges db))
 
 (defn drone-combat-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -700,9 +619,6 @@
     (when-not rule (throw (ex-info "Missing Drone Combat" {:page 80})))
     (resource #'drone-combat-rules rule)))
 
-(comment
-  (drone-combat-rules db))
-
 (defn drone-repair-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [81 81] :query/kind :entities
@@ -728,9 +644,6 @@
              (:sections/items (equipment-and-vehicles-rules db)))]
     (when-not rule (throw (ex-info "Missing Drone Fittings and Repair" {:page 81})))
     (resource #'drone-repair-rules rule)))
-
-(comment
-  (drone-repair-rules db))
 
 (defn drone-fitting-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -792,9 +705,6 @@
          (:table/rows (drone-fittings db)) (:sections/items (equipment-and-vehicles-rules db))
          #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: | Drone Fittings Cost|\z)")))
 
-(comment
-  (drone-fitting-effects db))
-
 (defn- cyberware-profiles [db]
   (d/q '[:find (distinct ?entry) .
          :in [?catalog-row ...] ?sections ?catalog ?pattern
@@ -833,9 +743,6 @@
        (:table/rows (cyberware db)) (:sections/items (equipment-and-vehicles-rules db))
        #"^Cyberware Cost .*?hyper-precise accuracy "
        #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: |\z)"))
-
-(comment
-  (cyberware-profiles db))
 
 (defn cyberware-abilities
   "Upgrades require the stated technology and a separate choice. Their multipliers
@@ -1040,9 +947,6 @@
          #"A TL(\d+) version of this (?:treatment|implant) that costs (\w+) times as much"
          {"five" 5 "ten" 10})))
 
-(comment
-  (cyberware-abilities db))
-
 (defn cyberware-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [82 85] :query/kind :entities
@@ -1063,9 +967,6 @@
            [(get ?index ?id #{}) ?links]
            [(assoc ?profile :cyberware/abilities ?links) ?entry]]
          (cyberware-profiles db) (:collection/items (cyberware-abilities db)))))
-
-(comment
-  (cyberware-effects db))
 
 (defn grenade-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -1097,9 +998,6 @@
     (when-not rule (throw (ex-info "Missing Projectile Weaponry" {:page 66})))
     (resource #'grenade-rules rule)))
 
-(comment
-  (grenade-rules db))
-
 (defn shotgun-slug-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [66 66] :query/kind :entities
@@ -1127,9 +1025,6 @@
     (when-not rule (throw (ex-info "Missing Projectile Weaponry" {:page 66})))
     (resource #'shotgun-slug-rules rule)))
 
-(comment
-  (shotgun-slug-rules db))
-
 (defn sniper-rifle-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [66 66] :query/kind :entities
@@ -1154,9 +1049,6 @@
     (when-not rule (throw (ex-info "Missing Projectile Weaponry" {:page 66})))
     (resource #'sniper-rifle-rules rule)))
 
-(comment
-  (sniper-rifle-rules db))
-
 (defn energy-weapon-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [66 66] :query/kind :entities
@@ -1180,9 +1072,6 @@
              #"non-Heavy energy weapons.*?\+(\d+) bonus to hit")]
     (when-not rule (throw (ex-info "Missing Energy Weaponry" {:page 66})))
     (resource #'energy-weapon-rules rule)))
-
-(comment
-  (energy-weapon-rules db))
 
 (defn shock-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -1210,9 +1099,6 @@
     (when-not rule (throw (ex-info "Missing Shock" {:page 68})))
     (resource #'shock-rules rule)))
 
-(comment
-  (shock-rules db))
-
 (defn other-melee-rules
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [68 68] :query/kind :entities
@@ -1237,9 +1123,6 @@
              (:sections/items (equipment-and-vehicles-rules db)))]
     (when-not rule (throw (ex-info "Missing Other Melee Weapons" {:page 68})))
     (resource #'other-melee-rules rule)))
-
-(comment
-  (other-melee-rules db))
 
 (defn- equipment-mod-profiles [db]
   (d/q '[:find (distinct ?entry) .
@@ -1271,9 +1154,6 @@
        (:sections/items (equipment-and-vehicles-rules db))
        #"([A-Z]\w+(?: [A-Z]\w+)*) \(Fix-(\d+)\): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)* \(Fix-|\z)"
        #"Costs ([\d,]+) credits" #"Costs (\w+) times" #"and (\w+) units? of pretech salvage" cell-value))
-
-(comment
-  (equipment-mod-profiles db))
 
 (defn equipment-mod-abilities
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -1350,9 +1230,6 @@
            [(assoc ?grant :db/ident ?ident :ability/equipment-mod ?id :ability/order ?order) ?entry]]
          (equipment-mod-profiles db))))
 
-(comment
-  (equipment-mod-abilities db))
-
 (defn equipment-mods
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [91 91] :query/kind :entities
@@ -1373,9 +1250,6 @@
            [(get ?index ?id #{}) ?links]
            [(assoc ?profile :mod/abilities ?links) ?entry]]
          (equipment-mod-profiles db) (:collection/items (equipment-mod-abilities db)))))
-
-(comment
-  (equipment-mods db))
 
 (defn pharmaceutical-effects
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
@@ -1433,9 +1307,6 @@
          (:sections/items (equipment-and-vehicles-rules db)) (:table/tables (general-equipment db))
          #"([A-Z]\w+(?: [A-Z]\w+)*) \((?:Heal-)?(\d+|None)\): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)* \((?:Heal-|None)|\z)")))
 
-(comment
-  (pharmaceutical-effects db))
-
 (defn equipment-mod-limits
   {:query/book :stars-without-number :query/chapter :equipment-and-vehicles
    :query/pages [91 91] :query/kind :entities
@@ -1457,6 +1328,135 @@
                       :mod/maximum-check-bonus ?skill :mod/installations-per-item 1) ?rule]]
          (:sections/items (equipment-and-vehicles-rules db))
          #"stack beyond a \+(\d+) bonus to AC, hit rolls or damage rolls.*?more than \+(\d+).*?installed once")))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (equipment-and-vehicles-rules db))
+
+(comment
+  (encumbrance-rules db))
+
+(comment
+  (burst-rules db))
+
+(comment
+  (suppression-rules db))
+
+(comment
+  (armor-items db))
+
+(comment
+  (armor-effects db))
+
+(comment
+  (ranged-weapons db))
+
+(comment
+  (weapon-descriptions (:table/rows (ranged-weapons db)) (:sections/items (equipment-and-vehicles-rules db))))
+
+(comment
+  (ranged-weapon-effects db))
+
+(comment
+  (melee-weapons db))
+
+(comment
+  (melee-weapon-effects db))
+
+(comment
+  (heavy-weapons db))
+
+(comment
+  (heavy-weapon-effects db))
+
+(comment
+  (general-equipment db))
+
+(comment
+  (equipment-effects db))
+
+(comment
+  (lifestyle-costs db))
+
+(comment
+  (employee-wages db))
+
+(comment
+  (service-costs db))
+
+(comment
+  (vehicles db))
+
+(comment
+  (drones db))
+
+(comment
+  (drone-fittings db))
+
+(comment
+  (cyberware db))
+
+(comment
+  (vehicle-combat-rules db))
+
+(comment
+  (vehicle-mounts db))
+
+(comment
+  (drone-ranges db))
+
+(comment
+  (drone-combat-rules db))
+
+(comment
+  (drone-repair-rules db))
+
+(comment
+  (drone-fitting-effects db))
+
+(comment
+  (cyberware-profiles db))
+
+(comment
+  (cyberware-abilities db))
+
+(comment
+  (cyberware-effects db))
+
+(comment
+  (grenade-rules db))
+
+(comment
+  (shotgun-slug-rules db))
+
+(comment
+  (sniper-rifle-rules db))
+
+(comment
+  (energy-weapon-rules db))
+
+(comment
+  (shock-rules db))
+
+(comment
+  (other-melee-rules db))
+
+(comment
+  (equipment-mod-profiles db))
+
+(comment
+  (equipment-mod-abilities db))
+
+(comment
+  (equipment-mods db))
+
+(comment
+  (pharmaceutical-effects db))
 
 (comment
   (equipment-mod-limits db))

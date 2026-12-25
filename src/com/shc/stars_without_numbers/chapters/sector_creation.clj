@@ -5,12 +5,6 @@
              :refer [resource prose dice-table running-head chapter-rules
                      column-rolls linked-rolls]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Sector Creation
 
 (defn sector-creation-rules
@@ -28,9 +22,6 @@
                                 "Types of Biosphere|Population|Population Sizes|Population Growth|"
                                 "Tech Level|Planetary Tech Levels|Additional System Points of Interest|Adding Other Worlds|"
                                 "Other Points of Interest"))))
-
-(comment
-  (sector-creation-rules db))
 
 (defn star-placement-rules
   {:query/book :stars-without-number :query/chapter :sector-creation
@@ -63,9 +54,6 @@
     (when-not rule (throw (ex-info "Missing Place the Stars" {:page 130})))
     (resource #'star-placement-rules rule)))
 
-(comment
-  (star-placement-rules db))
-
 (defn world-tag-rules
   {:query/book :stars-without-number :query/chapter :sector-creation
    :query/pages [132 132] :query/kind :entities
@@ -89,9 +77,6 @@
     (when-not rule (throw (ex-info "Missing Assigning World Tags" {:page 132})))
     (resource #'world-tag-rules rule)))
 
-(comment
-  (world-tag-rules db))
-
 (defn world-tag-index
   "Read down the four d100 columns. Area 51 contains a number and 00 means 100."
   {:query/book :stars-without-number :query/chapter :sector-creation
@@ -114,9 +99,6 @@
                      [(hash-map :table/roll ?roll :world-tag/name ?name :world-tag/ref ?id) ?entry]]
                    db #"(?ms)^(d100) Tag d100 Tag d100 Tag d100 Tag\n(.*?)^Assigning World Tags"
                    #"(?m)^(\d+) (.+?) (2[6-9]|[34]\d|50) (.+?) (5[1-9]|6\d|7[0-5]) (.+?) (\d+) (.+)$"))))
-
-(comment
-  (world-tag-index db))
 
 (defn world-tags
   "Join the headings to the percentile index. Keep the five printed prompts
@@ -169,9 +151,6 @@
              ;; adjectives and quotations. Two lists end in a stray comma.
              #",(?: (?=[A-Z“]|extremely cursory cemetery|secret military plans|the Consulate)|$)"))))
 
-(comment
-  (world-tags db))
-
 (defn world-generation-tables
   "Atmosphere, temperature, biosphere, population and tech level."
   {:query/book :stars-without-number :query/chapter :sector-creation
@@ -195,9 +174,6 @@
                  db #"(?ms)^16[02468]• ([^\n]+)\n.*?^(2d6) Type\n((?:\d[^\n]*\n)+)"
                  #"(?m)^([\d-]+) (.+)$"))))
 
-(comment
-  (world-generation-tables db))
-
 (defn other-world-tables
   {:query/book :stars-without-number :query/chapter :sector-creation
    :query/pages [170 170] :query/kind :table
@@ -207,9 +183,6 @@
   (resource #'other-world-tables :table/tables
       (column-rolls db 170 "world" #{"Origin of the World"})))
 
-(comment
-  (other-world-tables db))
-
 (defn system-points-of-interest
   {:query/book :stars-without-number :query/chapter :sector-creation
    :query/pages [171 171] :query/kind :table
@@ -217,9 +190,6 @@
   [db]
   (resource #'system-points-of-interest
       (linked-rolls db 171)))
-
-(comment
-  (system-points-of-interest db))
 
 (defn primary-world-rules
   {:query/book :stars-without-number :query/chapter :sector-creation
@@ -249,6 +219,36 @@
              (:sections/items (sector-creation-rules db)))]
     (when-not rule (throw (ex-info "Missing Lay Down the Primary Worlds" {:page 130})))
     (resource #'primary-world-rules rule)))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (sector-creation-rules db))
+
+(comment
+  (star-placement-rules db))
+
+(comment
+  (world-tag-rules db))
+
+(comment
+  (world-tag-index db))
+
+(comment
+  (world-tags db))
+
+(comment
+  (world-generation-tables db))
+
+(comment
+  (other-world-tables db))
+
+(comment
+  (system-points-of-interest db))
 
 (comment
   (primary-world-rules db))

@@ -4,12 +4,6 @@
              :refer [resource prose table dice-table cell-value running-head
                      chapter-rules stat-table roll-table]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Starships
 
 (defn starships-rules
@@ -33,9 +27,6 @@
                                 "Bridge Actions|Captain Actions|Comms Actions|Engineering Actions|"
                                 "Gunnery Actions|General Actions|Dealing With a Crisis|Crises|"
                                 "The Thunder of the Guns"))))
-
-(comment
-  (starships-rules db))
 
 (defn ship-weapon-rules
   {:query/book :stars-without-number :query/chapter :starships
@@ -69,9 +60,6 @@
     (when-not rule (throw (ex-info "Missing Weapon Qualities" {:page 102})))
     (resource #'ship-weapon-rules rule)))
 
-(comment
-  (ship-weapon-rules db))
-
 (defn hulls
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [95 95] :query/kind :table
@@ -82,9 +70,6 @@
                   #"(?m)^(.+) ([\d.]+[km]) (\S+) (\d+) (\d+) ([\d,/]+) (\d+) (\d+) (\d+) (\d+) (\w+)\h*$"
                   [:hull/type :hull/cost :hull/speed :hull/armor :hull/hp :hull/crew :hull/ac :hull/power :hull/mass :hull/hardpoints :hull/class]
                   :reference [:hull/ref "hull-type"])))
-
-(comment
-  (hulls db))
 
 (defn hull-crew
   {:query/book :stars-without-number :query/chapter :starships
@@ -104,9 +89,6 @@
            [(assoc ?hull :db/ident ?id :crew/minimum ?minimum :crew/maximum ?maximum) ?entry]]
          (:table/rows (hulls db)) #"([\d,]+)/([\d,]+)" cell-value)))
 
-(comment
-  (hull-crew db))
-
 (defn ship-fittings
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [97 97] :query/kind :table
@@ -119,9 +101,6 @@
                   :reference [:ship-fitting/ref "ship-fitting"]
                   :note-pattern #"(?ms)^Some (?:costs are marked with an asterisk.*?capital ship\.|power and mass entries are marked.*?not 25,000\.)")))
 
-(comment
-  (ship-fittings db))
-
 (defn ship-defenses
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [101 101] :query/kind :table
@@ -133,9 +112,6 @@
                   [:ship-defense/name :ship-defense/cost :ship-defense/power :ship-defense/mass :ship-defense/class :ship-defense/effect]
                   :reference [:ship-defense/ref "ship-defense"])))
 
-(comment
-  (ship-defenses db))
-
 (defn ship-weapons
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [103 103] :query/kind :table
@@ -146,9 +122,6 @@
                   #"(?m)^(.+?) (\S+) (\S+) (\d+) (\d+) (\d+) (\w+) (\d+) (.+)\h*$"
                   [:ship-weapon/name :ship-weapon/cost :ship-weapon/damage :ship-weapon/power :ship-weapon/mass :ship-weapon/hardpoints :ship-weapon/class :ship-weapon/tl :ship-weapon/qualities]
                   :reference [:ship-weapon/ref "ship-weapon"])))
-
-(comment
-  (ship-weapons db))
 
 (defn ship-weapon-qualities
   {:query/book :stars-without-number :query/chapter :starships
@@ -177,9 +150,6 @@
            [(assoc ?weapon :db/ident ?id :ship-weapon/flak? ?flak :ship-weapon/cloud? ?cloud
                    :ship-weapon/clumsy? ?clumsy :ship-weapon/armor-piercing ?penetration) ?entry]]
          (:table/rows (ship-weapons db)) #"AP (\d+)" #"Ammo (\d+)")))
-
-(comment
-  (ship-weapon-qualities db))
 
 (defn example-starships
   {:query/book :stars-without-number :query/chapter :starships
@@ -285,9 +255,6 @@
             "Torpedo" "Torpedo Launcher" "Survey Sensors" "Survey sensor array" "Fuel Bunker" "Fuel bunkers"
             "Spike Drive-2" "Drive-2 upgrade" "Spike Drive-3" "Drive-3 upgrade" "Drive-3" "Drive-3 upgrade"})))
 
-(comment
-  (example-starships db))
-
 (defn spike-drill-modifiers
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [111 111] :query/kind :table
@@ -308,9 +275,6 @@
                  #"(?m)^(.+) ([+-]\d+)\h*$")]
         (assoc (table :lookup ["Spike Drills"] rows) :spike-drill/base-difficulty base))))
 
-(comment
-  (spike-drill-modifiers db))
-
 (defn spike-drill-mishaps
   "Page 111 prints both 13–16 and 16–17. A roll of 16 has two outcomes."
   {:query/book :stars-without-number :query/chapter :starships
@@ -328,9 +292,6 @@
                     [(com.shc.stars-without-numbers.chapters.shared/label-ident "mishap" ?label) ?id]
                     [(assoc ?row :table/action ?id) ?entry]]
                   (:table/rows table) #"^[^.]+")))))
-
-(comment
-  (spike-drill-mishaps db))
 
 (defn ship-crises
   {:query/book :stars-without-number :query/chapter :starships
@@ -351,9 +312,6 @@
                                 :ship-crisis/name ?name :ship-crisis/type ?type) ?entry]]
                    db #"(?m)^(d10) Ship Crisis Type\n((?:\d.+\n)+)" #"(?m)^(\d+) (.+) (\w+)$")
                   "Type")))
-
-(comment
-  (ship-crises db))
 
 (defn spike-transit-rules
   {:query/book :stars-without-number :query/chapter :starships
@@ -378,9 +336,6 @@
              (:sections/items (starships-rules db)))]
     (when-not rule (throw (ex-info "Missing Making Spike Drills" {:page 110})))
     (resource #'spike-transit-rules rule)))
-
-(comment
-  (spike-transit-rules db))
 
 (defn spike-drill-rules
   {:query/book :stars-without-number :query/chapter :starships
@@ -409,9 +364,6 @@
              #"Int/Pilot.*?taking (\d+) minutes.*?one ship combat round.*?base difficulty is (\d+).*?final difficulty is (\d+) or less")]
     (when-not rule (throw (ex-info "Missing Space Travel" {:page 111})))
     (resource #'spike-drill-rules rule)))
-
-(comment
-  (spike-drill-rules db))
 
 (defn ship-combat-actions
   {:query/book :stars-without-number :query/chapter :starships
@@ -483,9 +435,6 @@
          (:sections/items (starships-rules db))
          #"([A-Z]\w+(?: (?:[A-Z]\w+|and|the|a))*) \((\d+) CP\): (.*?)(?= [A-Z]\w+(?: (?:[A-Z]\w+|and|the|a))* \(\d+ CP\):|\z)")))
 
-(comment
-  (ship-combat-actions db))
-
 (defn ship-fitting-rules
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [96 96] :query/kind :entities
@@ -520,9 +469,6 @@
     (when-not rule (throw (ex-info "Missing Starship Fittings" {:page 96})))
     (resource #'ship-fitting-rules rule)))
 
-(comment
-  (ship-fitting-rules db))
-
 (defn mod-maintenance-rules
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [108 108] :query/kind :entities
@@ -547,9 +493,6 @@
              (:sections/items (starships-rules db)))]
     (when-not rule (throw (ex-info "Missing Mods and Maintenance" {:page 108})))
     (resource #'mod-maintenance-rules rule)))
-
-(comment
-  (mod-maintenance-rules db))
 
 (defn field-repair-rules
   {:query/book :stars-without-number :query/chapter :starships
@@ -576,9 +519,6 @@
              #"hold ([\d,]+) credits.*?quadrupled.*?flat (\d+) credits")]
     (when-not rule (throw (ex-info "Missing Spares, Repairs and Refueling" {:page 113})))
     (resource #'field-repair-rules rule)))
-
-(comment
-  (field-repair-rules db))
 
 (defn ship-maintenance-rules
   {:query/book :stars-without-number :query/chapter :starships
@@ -609,9 +549,6 @@
     (when-not rule (throw (ex-info "Missing Six-Month Maintenance" {:page 113})))
     (resource #'ship-maintenance-rules rule)))
 
-(comment
-  (ship-maintenance-rules db))
-
 (defn hull-repair-rules
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [113 113] :query/kind :entities
@@ -640,9 +577,6 @@
              #"cost of ([\d,]+) credits per point.*?onetenth.*?per ([\d,]+) credits")]
     (when-not rule (throw (ex-info "Missing Repairing Hulls and Systems" {:page 113})))
     (resource #'hull-repair-rules rule)))
-
-(comment
-  (hull-repair-rules db))
 
 (defn starship-mods
   {:query/book :stars-without-number :query/chapter :starships
@@ -714,9 +648,6 @@
          (:sections/items (starships-rules db))
          #"([A-Z][\w-]+(?: [A-Z]\w+)*) \(Fix-(\d+)\): (.*?) Cost: (\d+)% (?:of )?hull((?:, (?:no|one|\d+) components?(?:/hull (?:size|class))?)?)"
          #", (\d+) components?/hull (?:size|class)")))
-
-(comment
-  (starship-mods db))
 
 (defn ship-fitting-effects
   {:query/book :stars-without-number :query/chapter :starships
@@ -833,9 +764,6 @@
          #"(?:^|(?<=\.) )([A-Z][\w’ -]{2,32}): (.*?)(?=(?<=\.) [A-Z][\w’ -]{2,32}: |\z)"
          #"Drive-(\d+) upgrade")))
 
-(comment
-  (ship-fitting-effects db))
-
 (defn ship-defense-effects
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [101 101] :query/kind :entities
@@ -877,9 +805,6 @@
            [(assoc ?item :db/ident ?id :ship-defense/description ?description) ?entry]]
          (:table/rows (ship-defenses db)) (:sections/items (starships-rules db))
          #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: | Ship Defense Cost|\z)")))
-
-(comment
-  (ship-defense-effects db))
 
 (defn ship-crisis-effects
   {:query/book :stars-without-number :query/chapter :starships
@@ -929,9 +854,6 @@
          (:table/rows (ship-crises db)) (:sections/items (starships-rules db))
          #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: | d10 Ship Crisis Type|\z)")))
 
-(comment
-  (ship-crisis-effects db))
-
 (defn spike-drill-outcomes
   {:query/book :stars-without-number :query/chapter :starships
    :query/pages [111 111] :query/kind :entities
@@ -962,6 +884,84 @@
                   [(hash-map :mishap/success? true :mishap/base-time-multiplier 1) ?facts]))
            [(assoc ?facts :db/ident ?id :action/name ?text) ?entry]]
          (:table/rows (spike-drill-mishaps db)))))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (starships-rules db))
+
+(comment
+  (ship-weapon-rules db))
+
+(comment
+  (hulls db))
+
+(comment
+  (hull-crew db))
+
+(comment
+  (ship-fittings db))
+
+(comment
+  (ship-defenses db))
+
+(comment
+  (ship-weapons db))
+
+(comment
+  (ship-weapon-qualities db))
+
+(comment
+  (example-starships db))
+
+(comment
+  (spike-drill-modifiers db))
+
+(comment
+  (spike-drill-mishaps db))
+
+(comment
+  (ship-crises db))
+
+(comment
+  (spike-transit-rules db))
+
+(comment
+  (spike-drill-rules db))
+
+(comment
+  (ship-combat-actions db))
+
+(comment
+  (ship-fitting-rules db))
+
+(comment
+  (mod-maintenance-rules db))
+
+(comment
+  (field-repair-rules db))
+
+(comment
+  (ship-maintenance-rules db))
+
+(comment
+  (hull-repair-rules db))
+
+(comment
+  (starship-mods db))
+
+(comment
+  (ship-fitting-effects db))
+
+(comment
+  (ship-defense-effects db))
+
+(comment
+  (ship-crisis-effects db))
 
 (comment
   (spike-drill-outcomes db))

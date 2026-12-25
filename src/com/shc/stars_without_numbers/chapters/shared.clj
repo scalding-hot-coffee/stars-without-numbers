@@ -2,12 +2,6 @@
   (:require [clojure.string :as str]
             [datalevin.core :as d]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;; PDFTextStripper interleaves the columns on p. 25 and concatenates
 ;; multiple cells on p. 27. Read strings and text boundaries in draw order.
 (def page-runs
@@ -46,9 +40,6 @@
       (str/replace #"[^\p{L}\p{N}]+" "-")
       (str/replace #"^-|-$" "")))
 
-(comment
-  (normalize-label "Skill Level"))
-
 ;; Returned resources carry the same discriminators as their discoverable vars.
 (defn resource
   ([query fields]
@@ -61,10 +52,6 @@
   ([query field items]
    (resource query {field items})))
 
-(comment
-  (resource (requiring-resolve 'com.shc.stars-without-numbers.chapters.character-creation/skills)
-            :collection/items #{}))
-
 (defn paragraphs [s]
   ;; PDFTextStripper leaves a space at most soft wraps. A bare newline
   ;; starts a paragraph. Keep the hyphen in e.g. "level-0".
@@ -76,28 +63,16 @@
       str/trim
       (str/split #"\n+")))
 
-(comment
-  (paragraphs "First para-\ngraph.\nSecond paragraph."))
-
 (defn prose [s]
   (str/join "\n\n" (paragraphs s)))
-
-(comment
-  (prose "A wrapped \nline.\nAnother paragraph."))
 
 ;; Column labels are in printed order. Keep units and punctuation intact.
 (defn table [kind columns rows]
   {:resource/kind :table :table/kind kind :table/name (first columns)
    :table/columns columns :table/rows rows})
 
-(comment
-  (table :lookup ["Score" "Modifier"] #{{:attribute/score 10 :attribute/modifier 0}}))
-
 (defn dice-table [title [die rows] & labels]
   (assoc (table :dice (into [die title] labels) rows) :table/name title :table/die die))
-
-(comment
-  (dice-table "Background" ["d20" #{{:table/roll 1 :background/name "Barbarian"}}]))
 
 (defn label-ident
   "Stable reference within a domain whose printed labels have distinct meanings."
@@ -105,9 +80,6 @@
   ;; EDN cannot read a digit immediately after the namespace separator.
   (let [[_ points group] (re-matches #"\+(\d+) (.+)" label)]
     (keyword domain (normalize-label (if points (str group "-" points) label)))))
-
-(comment
-  (label-ident "skill" "Shoot"))
 
 (def level-query
   '[:find ?level ?description
@@ -124,9 +96,6 @@
   (if (re-matches #"[+-]?\d{1,3}(?:,\d{3})+" s)
     (parse-long (str/replace s "," ""))
     (or (parse-long s) s)))
-
-(comment
-  (cell-value "10,000"))
 
 ;;; Prose in reading order. Sidebar positions refer to printed pages.
 
@@ -186,10 +155,6 @@
                   (str/replace #"^\d+• | •\d+.*$" ""))
               (paragraphs block)])))))
 
-(comment
-  (chapter-rules db #"(?ms)^(A Word to Newbies\n.*?)^Rolling a Character$" 1
-                 "A Word to Newbies|INTO THE WAITING NIGHT"))
-
 ;;; Stat tables. A capture corresponds to one printed column. Convert
 ;;; whole numbers only, keeping dice, alternatives, footnotes and units.
 
@@ -226,11 +191,6 @@
     (cond-> (assoc (table kind labels rows) :table/fields fields)
       (seq notes) (assoc :table/notes notes))))
 
-(comment
-  (stat-table db :lookup ["Circumstance" "Mod"]
-              #"(?m)^(.+) ([+-]\d+)\h*$"
-              [:hit-roll/circumstance :hit-roll/modifier]))
-
 ;;; Tables with a printed die and a result for each face or range.
 
 (defn roll-table [db tables]
@@ -247,9 +207,6 @@
                [(hash-map :table/name ?title
                           :table/roll ?roll :table/result ?result) ?entry]]
              db tables #"(?ms)^(\d+(?:-\d+)?) (.*?)(?=^\d+(?:-\d+)? |\z)" prose)))
-
-(comment
-  (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)"))
 
 ;; Each independent column has its own result for the same die. Derive
 ;; the column names from the header cells, before the first printed 1.
@@ -285,9 +242,6 @@
                           :table/result ?result) ?entry]]
              db page-runs page table-ns headings keyword? #(= "Behavioral Traits" %) #(not= "1" %) normalize-label
              #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))))
-
-(comment
-  (column-rolls db 180 "problem" #{"The Restraint"}))
 
 (defn linked-rolls [db page]
   ;; The first d8 determines which two independent d10 columns to roll on.
@@ -336,6 +290,52 @@
                             :table/result ?result :table/tables ?children) ?entry]]
                db page-runs page keyword? #(str/escape % {\™ "’" \ﬁ "“" \ﬂ "”" \– "…"}))]
     (dice-table title [die rows])))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (normalize-label "Skill Level"))
+
+(comment
+  (resource (requiring-resolve 'com.shc.stars-without-numbers.chapters.character-creation/skills)
+            :collection/items #{}))
+
+(comment
+  (paragraphs "First para-\ngraph.\nSecond paragraph."))
+
+(comment
+  (prose "A wrapped \nline.\nAnother paragraph."))
+
+(comment
+  (table :lookup ["Score" "Modifier"] #{{:attribute/score 10 :attribute/modifier 0}}))
+
+(comment
+  (dice-table "Background" ["d20" #{{:table/roll 1 :background/name "Barbarian"}}]))
+
+(comment
+  (label-ident "skill" "Shoot"))
+
+(comment
+  (cell-value "10,000"))
+
+(comment
+  (chapter-rules db #"(?ms)^(A Word to Newbies\n.*?)^Rolling a Character$" 1
+                 "A Word to Newbies|INTO THE WAITING NIGHT"))
+
+(comment
+  (stat-table db :lookup ["Circumstance" "Mod"]
+              #"(?m)^(.+) ([+-]\d+)\h*$"
+              [:hit-roll/circumstance :hit-roll/modifier]))
+
+(comment
+  (roll-table db #"(?m)^(2d6) (Reaction Result)\n((?:\d.+\n)+)"))
+
+(comment
+  (column-rolls db 180 "problem" #{"The Restraint"}))
 
 (comment
   (linked-rolls db 181))

@@ -6,12 +6,6 @@
              :refer [resource paragraphs prose dice-table label-ident level-query
                      level-pattern cell-value section-query]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Psionics
 
 (def ^:private discipline-pattern
@@ -41,9 +35,6 @@
                         :discipline/core-technique ?core :section/page ?page) ?entry]]
            db discipline-pattern
            #"(?m)^(?:System Strain|Bending the Future|Using and Detecting Telepathy)$" prose)))
-
-(comment
-  (disciplines db))
 
 (defn core-techniques
   "Each discipline's core technique with integer levels 0 through 4."
@@ -102,9 +93,6 @@
            db discipline-pattern #"(?m)^Level-0:" level-query level-pattern prose
            #"does (\d+d\d+) damage per skill level .*?Objects move at (\d+) meters")))
 
-(comment
-  (core-techniques db))
-
 (defn techniques
   "Optional techniques by discipline, printed page and required level."
   {:query/book :stars-without-number :query/chapter :psionics
@@ -136,9 +124,6 @@
            #"(?ms)^(\d+)• (\w+)\n(.*?)(?=^\d+•|\z)"
            #"(?ms)^([^\n]+) Level-([1-4])\h*\n(.*?)(?=^(?:[^\n]+ Level-[1-4]\h*|Biopsionics and Hospitals|Bot Scrapping|Telepathic Control)$|\z)"
            prose)))
-
-(comment
-  (techniques db))
 
 (defn core-technique-levels
   "The printed level text and the facts it introduces. Range comparisons use meters."
@@ -233,15 +218,9 @@
       (throw (ex-info "Incomplete core technique levels" {:counts (frequencies (map :technique-level/technique items))})))
     (resource #'core-technique-levels :collection/items items)))
 
-(comment
-  (core-technique-levels db))
-
 (defn- matched-label [domain pattern text]
   (when-let [[_ label] (re-find pattern text)]
     (label-ident domain label)))
-
-(comment
-  (matched-label "action" #"(On Turn|Main) action" "As an On Turn action"))
 
 (defn technique-effects
   "Optional effects. Join to techniques for the full text and skill requirement.
@@ -817,9 +796,6 @@
                       {:pages (frequencies (map :section/page items))})))
     (resource #'technique-effects :collection/items items)))
 
-(comment
-  (technique-effects db))
-
 (defn psionic-abilities
   "Independent grants at their printed skill levels. A cost applies once to
    the ability carrying it. Choices share their parent's targeting limits."
@@ -1141,9 +1117,6 @@
       (throw (ex-info "Missing or duplicate psionic abilities" {:count (count items)})))
     (resource #'psionic-abilities :collection/items items)))
 
-(comment
-  (psionic-abilities db))
-
 (defn torching-table
   "One result for every face, including the two printed ranges."
   {:query/book :stars-without-number :query/chapter :psionics
@@ -1162,9 +1135,6 @@
                      [(com.shc.stars-without-numbers.chapters.shared/label-ident "torching" ?result) ?action]
                      [(hash-map :table/roll ?roll :table/action ?action :table/result ?result) ?entry]]
                    db #"(?m)^(d\d+) Torching Result\n((?:\d[^\n]+\n)+)" #"(?m)^([\d-]+) (.+)$"))))
-
-(comment
-  (torching-table db))
 
 (defn torching-actions
   "Permanent consequences of torching. The threshold applies after the loss."
@@ -1203,9 +1173,6 @@
                                :torching/feral-attribute :attribute/wisdom
                                :torching/other-outcome :torching/dead-or-nonviable}})))
 
-(comment
-  (torching-actions db))
-
 (defn psionics-rules
   "Psionics rules and sidebars, including the continuation after the torching table."
   {:query/book :stars-without-number :query/chapter :psionics
@@ -1229,9 +1196,6 @@
                   [40 0 #"(?ms)^(Using and Detecting Telepathy)\n(.*?)^Core Technique-"]
                   [41 0 #"(?ms)^(Telepathic Control)\n(.*?)^Telepathy •41"]]
                  #(paragraphs (str/replace % #"(?m)^(?:30• Psionics\n|d6 Torching Result\n(?:\d.+\n)+)" "")))))
-
-(comment
-  (psionics-rules db))
 
 (defn psionic-training-rules
   "Core access, additional purchases and retraining on printed page 30."
@@ -1262,9 +1226,6 @@
              #"obtains level-(\d+) proficiency")]
     (resource #'psionic-training-rules rule)))
 
-(comment
-  (psionic-training-rules db))
-
 (defn effort-rules
   "Commitment periods and recovery. The class abilities supply maximum Effort."
   {:query/book :stars-without-number :query/chapter :psionics
@@ -1291,9 +1252,6 @@
              db #"(?ms)^Effort and Psychic Abilities\n(.*?)^d6 Torching Result$" prose)]
     (resource #'effort-rules rule)))
 
-(comment
-  (effort-rules db))
-
 (defn system-strain-rules
   {:query/book :stars-without-number :query/chapter :psionics
    :query/pages [32 32] :query/kind :entities
@@ -1316,6 +1274,48 @@
              db #"(?ms)^System Strain\n(Many curative.*?)^Core Technique-" prose
              #"exceed their (\w+) score, the effect fails")]
     (resource #'system-strain-rules rule)))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (disciplines db))
+
+(comment
+  (core-techniques db))
+
+(comment
+  (techniques db))
+
+(comment
+  (core-technique-levels db))
+
+(comment
+  (matched-label "action" #"(On Turn|Main) action" "As an On Turn action"))
+
+(comment
+  (technique-effects db))
+
+(comment
+  (psionic-abilities db))
+
+(comment
+  (torching-table db))
+
+(comment
+  (torching-actions db))
+
+(comment
+  (psionics-rules db))
+
+(comment
+  (psionic-training-rules db))
+
+(comment
+  (effort-rules db))
 
 (comment
   (system-strain-rules db))

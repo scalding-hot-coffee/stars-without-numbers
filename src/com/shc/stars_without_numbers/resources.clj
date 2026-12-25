@@ -4,17 +4,8 @@
             [com.shc.edn-schema.core :as schema]
             [com.shc.stars-without-numbers.chapters :as chapters]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 (defn extract [db]
   (mapv #(% db) (chapters/query-vars {})))
-
-(comment
-  (def records (extract db)))
 
 ;; These fields name entities. Other keywords can be units, field names or
 ;; categories. Ordered vectors (including quick actions) keep their positions.
@@ -79,6 +70,15 @@
       (throw (ex-info "Expected a vector of resources with distinct query symbols" {})))
     (schema/prepare records {:identity-key :db/ident
                              :reference-attributes reference-attributes})))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (def records (extract db)))
 
 (comment
   (update-vals (prepare records) count))

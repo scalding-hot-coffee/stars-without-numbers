@@ -35,11 +35,6 @@
                                                            :datom d/datom})]
          (d/conn-from-datoms datoms path schema))))))
 
-(comment
-  (do
-    (def conn (connect))
-    (def db (d/db conn))))
-
 (defn- resource-retractions [db]
   ;; Walk owned facts once. retractEntity also searches for incoming edges
   ;; across the entire source schema for each of the 13k resource entities.
@@ -47,20 +42,11 @@
                  (map (fn [fact] [:db/retract (:e fact) (:a fact) (:v fact)])))
         (d/datoms db :ave :swn/derived true)))
 
-(comment
-  (count (resource-retractions db)))
-
 (defn retract-resources!
   "Remove the owned facts. Schema stays installed."
   [conn]
   (when-let [tx (not-empty (resource-retractions (d/db conn)))]
     (d/transact! conn tx)))
-
-(comment
-  ;; Demonstrate removal on an empty, temporary connection.
-  (let [scratch (d/create-conn)]
-    (try (retract-resources! scratch)
-         (finally (d/close scratch)))))
 
 (defn replace-resources!
   "Replace the derived graph with a fresh extraction. Use a single writer and no external refs."
@@ -111,19 +97,11 @@
         (d/transact! writer tx))
       {:resources (count records) :entities (count ids)})))
 
-(comment
-  (replace-resources! conn (resources/extract db)))
-
 (defn transact-resources!
   "Extract from the rulebook into the same connection or a dedicated target."
   ([conn] (transact-resources! (d/db conn) conn))
   ([source-db target]
    (replace-resources! target (resources/extract source-db))))
-
-(comment
-  ;; Explicitly rebuild derived resources, then refresh the db value.
-  (transact-resources! conn)
-  (def db (d/db conn)))
 
 ;; Each edition is built separately. Only the small pointer changes on publish.
 (defn- current-snapshot [dir]
@@ -135,9 +113,6 @@
           (throw (ex-info "Invalid resource snapshot" {:dir dir})))
         snapshot))))
 
-(comment
-  (current-snapshot "data/resources"))
-
 (defn connect-resources
   "Open the published game resources without reading the PDF or rerunning queries."
   ([] (connect-resources "data/resources"))
@@ -145,19 +120,6 @@
    (if-let [{:keys [generation]} (current-snapshot dir)]
      (d/create-conn (.getCanonicalPath (io/file dir generation)))
      (throw (ex-info "No resource snapshot. Run build-resources! first." {:dir dir})))))
-
-(comment
-  ;; After build-resources! has published a standalone edition.
-  (let [game (connect-resources)]
-    (try
-      (d/q '[:find ?name (count ?option)
-             :where
-             [?bonus :ability/eligible-skills ?shoot]
-             [?shoot :db/ident :skill/shoot]
-             [?bonus :ability/eligible-skills ?option]
-             [?bonus :ability/focus ?focus]
-             [?focus :focus/name ?name]] (d/db game))
-      (finally (d/close game)))))
 
 (defn publish-resources!
   "Publish a complete vector of extracted records. Reuse an identical edition.
@@ -194,13 +156,51 @@
                                                    StandardCopyOption/REPLACE_EXISTING]))
         entry))))
 
-(comment
-  (publish-resources! "data/resources" (resources/extract db)))
-
 (defn build-resources!
   "Run the chapter queries against one PDF database value, then publish."
   ([db] (build-resources! db "data/resources"))
   ([db dir] (publish-resources! dir (resources/extract db))))
+
+(comment
+  (do
+    (def conn (connect))
+    (def db (d/db conn))))
+
+(comment
+  (count (resource-retractions db)))
+
+(comment
+  ;; Demonstrate removal on an empty, temporary connection.
+  (let [scratch (d/create-conn)]
+    (try (retract-resources! scratch)
+         (finally (d/close scratch)))))
+
+(comment
+  (replace-resources! conn (resources/extract db)))
+
+(comment
+  ;; Explicitly rebuild derived resources, then refresh the db value.
+  (transact-resources! conn)
+  (def db (d/db conn)))
+
+(comment
+  (current-snapshot "data/resources"))
+
+(comment
+  ;; After build-resources! has published a standalone edition.
+  (let [game (connect-resources)]
+    (try
+      (d/q '[:find ?name (count ?option)
+             :where
+             [?bonus :ability/eligible-skills ?shoot]
+             [?shoot :db/ident :skill/shoot]
+             [?bonus :ability/eligible-skills ?option]
+             [?bonus :ability/focus ?focus]
+             [?focus :focus/name ?name]] (d/db game))
+      (finally (d/close game)))))
+
+(comment
+  (publish-resources! "data/resources" (resources/extract db)))
 
 (comment
   (build-resources! db))

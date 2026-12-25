@@ -4,12 +4,6 @@
              :refer [resource prose dice-table running-head chapter-rules table cell-value
                      column-rolls linked-rolls]]))
 
-(comment
-  ;; Load this file, then evaluate the do form once in this namespace.
-  (do
-    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
-    (def db (d/db conn))))
-
 ;;; Adventure Creation
 
 (defn adventure-creation-rules
@@ -24,9 +18,6 @@
                                 "Fleshing It Out|Polish It Up|Creating Filler Adventures|Adventure Rewards|"
                                 "Rewarding Credits|Rewarding Ships and Major Items|Rewarding Experience Points|Creating Problems|"
                                 "Creating People|Creating Places|Adventure Seeds|An Example of Adventure Creation"))))
-
-(comment
-  (adventure-creation-rules db))
 
 (defn experience-award-rules
   {:query/book :stars-without-number :query/chapter :adventure-creation
@@ -50,9 +41,6 @@
              (:sections/items (adventure-creation-rules db)))]
     (when-not rule (throw (ex-info "Missing Rewarding Experience Points" {:page 178})))
     (resource #'experience-award-rules rule)))
-
-(comment
-  (experience-award-rules db))
 
 (defn adventure-rewards
   "Separate wealth comparisons from job offers. Only payouts have a payment period."
@@ -92,9 +80,6 @@
               (assoc (table :reference ["Reward Type" "Amount"] rows)
                      :table/fields [:reward/type :reward/amount]))))
 
-(comment
-  (adventure-rewards db))
-
 (defn problem-tables
   {:query/book :stars-without-number :query/chapter :adventure-creation
    :query/pages [180 180] :query/kind :table
@@ -104,9 +89,6 @@
   (resource #'problem-tables :table/tables
       (column-rolls db 180 "problem" #{"The Restraint"})))
 
-(comment
-  (problem-tables db))
-
 (defn conflict-table
   {:query/book :stars-without-number :query/chapter :adventure-creation
    :query/pages [181 181] :query/kind :table
@@ -114,9 +96,6 @@
   [db]
   (resource #'conflict-table
       (linked-rolls db 181)))
-
-(comment
-  (conflict-table db))
 
 (defn people-tables
   {:query/book :stars-without-number :query/chapter :adventure-creation
@@ -128,9 +107,6 @@
       (into (column-rolls db 182 "person" #{"Initial Manner"})
             (column-rolls db 183 "person" #{"Their Motivation" "Their Power"}))))
 
-(comment
-  (people-tables db))
-
 (defn place-tables
   {:query/book :stars-without-number :query/chapter :adventure-creation
    :query/pages [184 184] :query/kind :table
@@ -140,9 +116,6 @@
   (resource #'place-tables :table/tables
       (column-rolls db 184 "place" #{"Reward"})))
 
-(comment
-  (place-tables db))
-
 (defn hazard-table
   {:query/book :stars-without-number :query/chapter :adventure-creation
    :query/pages [185 185] :query/kind :table
@@ -150,9 +123,6 @@
   [db]
   (resource #'hazard-table
       (linked-rolls db 185)))
-
-(comment
-  (hazard-table db))
 
 (defn adventure-seeds
   {:query/book :stars-without-number :query/chapter :adventure-creation
@@ -173,9 +143,6 @@
                      [(hash-map :table/roll ?roll :adventure-seed/description ?description) ?entry]]
                    db "d100" #"(?ms)^186• Adventure Seeds\n(.*?)^An Example of Adventure Creation •191" running-head
                    #"(?ms)^(\d+)\.\t\h*(.*?)(?=^\d+\.\t|\z)" prose))))
-
-(comment
-  (adventure-seeds db))
 
 (defn personal-goal-rules
   {:query/book :stars-without-number :query/chapter :adventure-creation
@@ -204,9 +171,6 @@
     (when-not rule (throw (ex-info "Missing Adventure Rewards" {:page 179})))
     (resource #'personal-goal-rules rule)))
 
-(comment
-  (personal-goal-rules db))
-
 (defn mission-award-rules
   {:query/book :stars-without-number :query/chapter :adventure-creation
    :query/pages [179 179] :query/kind :entities
@@ -230,9 +194,6 @@
              (:sections/items (adventure-creation-rules db)))]
     (when-not rule (throw (ex-info "Missing Adventure Rewards" {:page 179})))
     (resource #'mission-award-rules rule)))
-
-(comment
-  (mission-award-rules db))
 
 (defn loot-advancement-rules
   {:query/book :stars-without-number :query/chapter :adventure-creation
@@ -264,6 +225,45 @@
              #"earn ([\d,]+) credits of liquid funds")]
     (when-not rule (throw (ex-info "Missing Adventure Rewards" {:page 179})))
     (resource #'loot-advancement-rules rule)))
+
+(comment
+  ;; Load this file, then evaluate the do form once in this namespace.
+  (do
+    (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
+    (def db (d/db conn))))
+
+(comment
+  (adventure-creation-rules db))
+
+(comment
+  (experience-award-rules db))
+
+(comment
+  (adventure-rewards db))
+
+(comment
+  (problem-tables db))
+
+(comment
+  (conflict-table db))
+
+(comment
+  (people-tables db))
+
+(comment
+  (place-tables db))
+
+(comment
+  (hazard-table db))
+
+(comment
+  (adventure-seeds db))
+
+(comment
+  (personal-goal-rules db))
+
+(comment
+  (mission-award-rules db))
 
 (comment
   (loot-advancement-rules db))
