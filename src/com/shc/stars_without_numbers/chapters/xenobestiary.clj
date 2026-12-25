@@ -99,7 +99,27 @@
            [(parse-long ?times) ?n]
            [(hash-map :attack/bonus ?bonus :attack/count ?n) ?facts]))
     [(get ?row :row/npc) ?id]
-    [(merge (dissoc ?row :row/npc) ?facts) ?actor]
+    [(get ?row :npc/ac) ?ac]
+    (or-join [?ac ?armor]
+      (and [(number? ?ac)] [(hash-map :npc/armor-class ?ac) ?armor])
+      (and [(string? ?ac)]
+           [(re-matches (re-pattern "(\\d+) \\((\\w+)\\)") ?ac) [_ ?score ?kind]]
+           [(parse-long ?score) ?value]
+           [(keyword "armor-category" (str ?kind "-armor")) ?category]
+           [(hash-map :npc/armor-class ?value :npc/armor-category ?category) ?armor]))
+    [(get ?row :npc/damage) ?damage]
+    (or-join [?damage ?hit]
+      (and [(= ?damage "N/A")] [(hash-map) ?hit])
+      (and [(= ?damage "Unarmed")] [(hash-map :damage/unarmed? true) ?hit])
+      (and [(= ?damage "By weapon")] [(hash-map :damage/by-weapon? true) ?hit])
+      (and [(re-matches (re-pattern "By weapon \\+(\\d+)") ?damage) [_ ?extra]]
+           [(parse-long ?extra) ?flat]
+           [(hash-map :damage/by-weapon? true :damage/bonus ?flat) ?hit])
+      (and [(re-matches (re-pattern "\\d+d\\d+") ?damage) ?die]
+           [(hash-map :damage/dice ?die) ?hit])
+      (and [(re-matches (re-pattern "(\\d+d\\d+) (\\w+)") ?damage) [_ ?die ?qualifier]]
+           [(hash-map :damage/dice ?die :damage/qualifier ?qualifier) ?hit]))
+    [(merge (dissoc ?row :row/npc) ?facts ?armor ?hit) ?actor]
     [(assoc ?actor :db/ident ?id :npc/save-rule :swn.rule/saving-throws
             :morale/rule :swn.rule/morale :save/target ?target :movement/meters ?speed) ?entry]])
 
@@ -378,7 +398,7 @@
            [(get ?row :poison/effect) ?text]
            (or-join [?text ?damage ?condition ?facts]
              (and [(re-matches ?damage ?text) [_ ?dice ?field]]
-                  [(keyword "poison" ?field) ?interval]
+                  [(keyword "row" ?field) ?interval]
                   [(hash-map :poison/type :poison/damage :poison/damage-dice ?dice
                              :poison/repeat-interval ?interval) ?facts])
              (and [(re-matches ?condition ?text)]
@@ -570,6 +590,8 @@
            [(hash-map :db/ident :swn.rule/special-vi-rules :rule/name ?title
                       :rule/description ?text :section/page 199
                       :vi/excluded-classes #{:class/psychic :class/partial-psychic}
+                      :vi/power-cell :equipment/power-cell-type-b :vi/repair-parts :equipment/spare-parts
+                      :vi/graft-attribute :attribute/constitution
                       :vi/unarmored-ac 10 :vi/type-b-cells-per-week-off-grid 1
                       :vi/vacuum-immune? true :vi/normal-toxin-immune? true
                       :vi/program-skill :skill/program :vi/minimum-program 1
@@ -582,6 +604,81 @@
                       :vi/graft-constitution-divisor 2 :vi/graft-rounding :rounding/down) ?rule]]
          (xeno-sections db))))
 
+(defn- vi-profiles [db]
+  (d/q '[:find (distinct ?entry) .
+         :in [?section ...] ?level
+         :where
+         [(get ?section :section/page) ?page]
+         [(= ?page 199)]
+         [(get ?section :section/title) ?name]
+         [(get ?section :section/paragraphs) ?paragraphs]
+         [(first ?paragraphs) ?description]
+         [(clojure.string/join "\n\n" (rest ?paragraphs)) ?body]
+         [(re-matches ?level ?body) [_ ?one]]
+         [(com.shc.stars-without-numbers.chapters.shared/label-ident "focus" ?name) ?id]
+         [(hash-map 1 ?one) ?levels]
+         [(hash-map :db/ident ?id :focus/name ?name :focus/description ?description
+                 :focus/levels ?levels :section/page ?page :focus/origin-rule :swn.rule/special-vi-rules) ?entry]]
+       (xeno-sections db) #"(?s)Level 1: (.*)"))
+
+(defn vi-origin-benefits
+  "The three origin foci grant skills and, in some cases, additional abilities."
+  {:query/book :stars-without-number :query/chapter :xenobestiary
+   :query/pages [199 199] :query/kind :entities
+   :resource/kind :collection :resource/entity :ability :resource/name "VI Player Characters"}
+  [db]
+  (resource #'vi-origin-benefits :collection/items
+    (d/q '[:find (distinct ?grant) .
+           :in [?profile ...] ?sentences
+           :where
+           [(get ?profile :db/ident) ?id]
+           [(get-in ?profile [:focus/levels 1]) ?text]
+           [(clojure.string/split ?text ?sentences) ?clauses]
+           [(first ?clauses) ?bonus]
+           (or-join [?bonus ?clauses ?choice ?additional]
+             (and [(= ?bonus "Gain Pilot as a bonus skill.")]
+                  [(hash-map :ability/eligible-skills #{:skill/pilot}) ?choice]
+                  [(subvec ?clauses 1 6) ?details]
+                  [(clojure.string/join " " ?details) ?armor]
+                  [(clojure.string/includes? ?armor "gain the vehicle’s Armor score")]
+                  [(clojure.string/includes? ?armor "modified by your Dexterity score")]
+                  [(clojure.string/includes? ?armor "up to three times their Fix skill")]
+                  [(nth ?clauses 6) ?health]
+                  [(nth ?clauses 7) ?surrogate]
+                  [(clojure.string/includes? ?health "until your own normally-rolled hit point score exceeds")]
+                  [(clojure.string/includes? ?surrogate "single surrogate body in lieu of your own Main Action")]
+                  [(vector (hash-map :ability/type :ability/armor :ability/description ?armor
+                                     :armor/uses-vehicle-armor? true :armor/base-ac 10
+                                     :armor/attribute :attribute/dexterity :armor/improvement-skill :skill/fix
+                                     :armor/max-purchased-ac-per-fix 3 :armor/credits-per-ac 1000)
+                           (hash-map :ability/type :ability/hit-points :ability/description ?health
+                                     :vi/use-higher-of-vehicle-and-own-hp? true)
+                           (hash-map :ability/type :ability/surrogate :ability/description ?surrogate
+                                     :ability/action :action/main :vi/surrogate-limit 1
+                                     :vi/ecm-blocks-control? true)) ?additional])
+             (and [(clojure.string/includes? ?bonus "intended function")]
+                  [(hash-map :ability/skill-choice :skill-choice/intended-function) ?choice]
+                  [(second ?clauses) ?next]
+                  (or-join [?next ?additional]
+                    (and [(clojure.string/starts-with? ?next "Choose an attribute")]
+                         [(vector (hash-map :ability/type :ability/attribute-modifier :ability/description ?next
+                                            :vi/work-related-attribute? true :vi/modifier-bonus 1
+                                            :vi/modifier-cap 2)) ?additional])
+                    (and [(clojure.string/starts-with? ?next "You have all the usual traits")]
+                         [(vector) ?additional]))))
+           [(assoc ?choice :ability/type :ability/bonus-skill :ability/description ?bonus
+                   :ability/skill-picks 1 :ability/creation-rule :swn.rule/skill-training
+                   :ability/advancement-rule :swn.rule/focus-advancement) ?skill]
+           [(vector ?skill) ?first]
+           [(into ?first ?additional) ?grants]
+           [(map-indexed vector ?grants) [[?index ?effect]]]
+           [(inc ?index) ?order]
+           [(get ?effect :ability/type) ?kind]
+           [(keyword "ability" (str (name ?id) "-" (name ?kind))) ?ability]
+           [(assoc ?effect :db/ident ?ability :ability/focus ?id
+                   :ability/level 1 :ability/order ?order) ?grant]]
+         (vi-profiles db) #"(?<=\.)\s+")))
+
 (defn vi-origin-foci
   {:query/book :stars-without-number :query/chapter :xenobestiary
    :query/pages [199 199] :query/kind :entities
@@ -589,30 +686,18 @@
   [db]
   (resource #'vi-origin-foci :collection/items
     (d/q '[:find (distinct ?entry) .
-           :in [?section ...] ?level
+           :in [?profile ...] ?grants
            :where
-           [(get ?section :section/page) ?page]
-           [(= ?page 199)]
-           [(get ?section :section/title) ?name]
-           [(get ?section :section/paragraphs) ?paragraphs]
-           [(first ?paragraphs) ?description]
-           [(clojure.string/join "\n\n" (rest ?paragraphs)) ?body]
-           [(re-matches ?level ?body) [_ ?one]]
-           [(com.shc.stars-without-numbers.chapters.shared/label-ident "focus" ?name) ?id]
-           (or-join [?one ?facts]
-             (and [(clojure.string/includes? ?one "Gain Pilot")]
-                  [(hash-map :focus/bonus-skill :skill/pilot :focus/base-ac 10
-                             :focus/ac-per-fix 3 :focus/credits-per-ac 1000) ?facts])
-             (and [(clojure.string/includes? ?one "Choose an attribute")]
-                  [(hash-map :focus/bonus-skill-choice :skill-choice/intended-function
-                             :focus/attribute-modifier-bonus 1 :focus/attribute-modifier-cap 2) ?facts])
-             (and [(clojure.string/includes? ?one "intended function")]
-                  [(not (clojure.string/includes? ?one "Choose an attribute"))]
-                  [(hash-map :focus/bonus-skill-choice :skill-choice/intended-function) ?facts]))
-           [(hash-map 1 ?one) ?levels]
-           [(assoc ?facts :db/ident ?id :focus/name ?name :focus/description ?description
-                   :focus/levels ?levels :section/page ?page :focus/origin-rule :swn.rule/special-vi-rules) ?entry]]
-         (xeno-sections db) #"(?s)Level 1: (.*)")))
+           [(get ?profile :db/ident) ?id]
+           [(q [:find (distinct ?ability) .
+                :in [?grant ...] ?focus
+                :where
+                [(get ?grant :ability/focus) ?owner]
+                [(= ?focus ?owner)]
+                [(get ?grant :db/ident) ?ability]]
+               ?grants ?id) ?abilities]
+           [(assoc ?profile :focus/abilities ?abilities) ?entry]]
+         (vi-profiles db) (:collection/items (vi-origin-benefits db)))))
 
 (defn alien-origin-rules
   {:query/book :stars-without-number :query/chapter :xenobestiary
@@ -727,6 +812,10 @@
   (virtual-intelligence-rules db)
 
   (vi-player-rules db)
+
+  (vi-profiles db)
+
+  (vi-origin-benefits db)
 
   (vi-origin-foci db)
 

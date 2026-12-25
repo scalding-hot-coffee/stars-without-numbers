@@ -284,7 +284,7 @@
               (and [(re-find ?destruction ?description) [_ ?attribute]]
                    [(?ident "faction" ?attribute) ?rating]
                    [(hash-map :goal/destroy-category ?rating :goal/count-equals-rating? true
-                              :goal/destroyed-divisor 2) ?facts])
+                              :goal/rival-only? true :goal/destroyed-divisor 2) ?facts])
               (and [(= ?name "Planetary Seizure")]
                    [(hash-map :goal/action :faction-action/seize-planet :goal/ruler-average-divisor 2
                               :goal/unopposed-difficulty 1) ?facts])
@@ -308,7 +308,7 @@
                           [(hash-map :goal/spend-wealth-multiple 4 :goal/raise-wealth-to-repeat? true) ?requirements]))
                    [(assoc ?requirements :goal/base-difficulty ?difficulty) ?facts]))
             [(assoc ?facts :db/ident ?id :faction-goal/name ?name :faction-goal/description ?description) ?entry]]
-          (faction-sections db) #"([^:]+): (.*)" #"Destroy a number of (\w+) assets" #"Difficulty (\d+)" label-ident)}))
+          (faction-sections db) #"([^:]+): (.*)" #"Destroy a number of (\w+) assets of rival factions" #"Difficulty (\d+)" label-ident)}))
 
 (defn faction-ratings
   {:query/book :stars-without-number :query/chapter :factions
@@ -349,8 +349,18 @@
    :query/pages [219 223] :query/kind :table
    :resource/kind :table :table/kind :reference :resource/entity :asset}
   [db]
-  (assoc (resource #'faction-assets (index-table (faction-assets-source db) :row/asset))
-         :db/ident :swn.table/faction-assets))
+  (let [table (faction-assets-source db)]
+    (resource #'faction-assets
+      (assoc (index-table table :row/asset)
+             :db/ident :swn.table/faction-assets
+             :asset/categories
+             (d/q '[:find (distinct ?group) .
+                    :in [?row ...] ?ident
+                    :where
+                    [(get ?row :asset/category) ?label]
+                    [(?ident "faction" ?label) ?key]
+                    [(hash-map :category/key ?key :category/label ?label) ?group]]
+                  (:table/rows table) label-ident)))))
 
 (defn asset-combat
   {:query/book :stars-without-number :query/chapter :factions
@@ -399,8 +409,12 @@
              (and [(re-find ?damage ?counter) [_ ?dice]]
                   [(hash-map :asset/can-counter? true :counter/dice ?dice) ?response]))
            [(get ?row :row/asset) ?ident]
-           [(dissoc ?row :row/asset) ?base]
-                      (or-join [?name ?facts]
+           [(com.shc.stars-without-numbers.chapters.shared/label-ident "faction" ?category) ?rating-key]
+           [(dissoc ?row :row/asset :asset/note) ?stats]
+           (or-join [?stats ?codes ?base]
+             (and [(contains? #{"" "-"} ?codes)] [(identity ?stats) ?base])
+             (and [(not (contains? #{"" "-"} ?codes))] [(assoc ?stats :asset/note ?codes) ?base]))
+           (or-join [?name ?facts]
              (and [(= ?name "Base of Influence")]
                   [(hash-map :asset/base-rule :swn.rule/bases-of-influence) ?facts])
              (and [(= ?name "Blackmail")]
@@ -512,7 +526,8 @@
                                 "Informers" "Lobbyists" "Seductress" "Transport Lockdown" "Treachery"} ?name)]
                   [(identity {}) ?facts]))
            [(merge ?base ?offense ?response ?facts) ?asset]
-           [(assoc ?asset :db/ident ?ident :section/page ?page :asset/description ?description
+           [(assoc ?asset :db/ident ?ident :asset/category ?rating-key
+                   :section/page ?page :asset/description ?description
                    :asset/heading ?heading :asset/move-permission-required? ?movement
                    :asset/rule :swn.rule/faction-asset :asset/special-action? ?action :asset/permission-required? ?permission
                    :asset/special-feature-or-cost? ?special) ?entry]]
@@ -776,7 +791,8 @@
            [(parse-long ?cost) ?price]
            [(parse-long ?tl) ?tech]
            [(hash-set ?first ?second) ?types]
-           [(hash-map :db/ident ?key :asset/name ?name :asset/category ?category
+           [(com.shc.stars-without-numbers.chapters.shared/label-ident "faction" ?category) ?rating-key]
+           [(hash-map :db/ident ?key :asset/name ?name :asset/category ?rating-key
                       :asset/requires-tag ?tag-id :asset/type-options ?types :asset/rating ?level
                       :asset/hp ?health :asset/cost ?price :asset/tl ?tech
                       :asset/can-attack? true :asset/can-counter? true
@@ -804,7 +820,8 @@
            [(get ?example :faction/assets) ?raw]
            [(clojure.string/split ?raw ?split) [?label ...]]
            [(re-matches ?line ?label) [_ ?name ?printed ?n]]
-           [(get {"Forces" "Force"} ?printed ?printed) ?category]
+           [(get {"Forces" "Force"} ?printed ?printed) ?category-label]
+           [(com.shc.stars-without-numbers.chapters.shared/label-ident "faction" ?category-label) ?category]
            [(parse-long ?n) ?rating]
            [(get ?asset :asset/category) ?category]
            [(get ?asset :asset/name) ?name]

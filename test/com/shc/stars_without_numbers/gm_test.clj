@@ -12,6 +12,13 @@
             tables (concat (:table/tables (gm/name-generators snapshot))
                            (:table/tables (gm/one-roll-tables snapshot)))
             rows (mapcat :table/rows tables)]
+        (testing "The Skill Checks continuation belongs to the same heading on both pages"
+          (is (= #{232 233} (set (keep #(when (= "Skill Checks" (:section/title %)) (:section/page %)) index)))))
+        (testing "Only the primary discipline rounds up in the printed conversion"
+          (let [examples (:conversion/examples (gm/psionic-conversion-rules snapshot))]
+            (is (= #{[:skill/telepathy 9 true 5] [:skill/metapsionics 7 false 3] [:skill/biopsionics 2 false 1]}
+                   (set (map (juxt :conversion/skill :conversion/old-rating :conversion/primary? :skill/level)
+                             examples))))))
         (testing "All 44 tables have one placement and own their shared labels"
           (is (= 44 (count (keep :section/table index)) (count (set (map :db/ident tables)))))
           (is (= (set (map :db/ident tables)) (set (keep :section/table index))))

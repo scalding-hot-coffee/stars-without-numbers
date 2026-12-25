@@ -9,8 +9,10 @@
   (let [conn (db/connect (or (System/getenv "SWN_RULEBOOK_DIR") "data/rulebook"))]
     (try
       (let [snapshot (d/db conn)
-            hulls (:collection/items (ships/hull-crew snapshot))
-            fittings (:collection/items (ships/ship-fitting-effects snapshot))
+            hull-catalog (ships/hull-crew snapshot)
+            hulls (:collection/items hull-catalog)
+            fitting-catalog (ships/ship-fitting-effects snapshot)
+            fittings (:collection/items fitting-catalog)
             weapons (:collection/items (ships/ship-weapon-qualities snapshot))
             defenses (:collection/items (ships/ship-defense-effects snapshot))
             catalog (set (map :db/ident (concat fittings weapons defenses)))
@@ -19,13 +21,42 @@
             installations (mapcat :ship/loadout examples)]
         (is (= [45 19 9] (mapv count [fittings weapons defenses])))
         (testing "Catalog owners retain descriptions, prices and scaling units"
-          (is (every? :hull/description hulls))
+          (doseq [[catalog link text n] [[hull-catalog :hull/common-description :hull/description 2]
+                                         [fitting-catalog :ship-fitting/common-description :ship-fitting/description 7]]
+                  :let [shared (into {} (map (juxt :db/ident text)) (:catalog/descriptions catalog))
+                        rows (:collection/items catalog)]]
+            (is (= n (count (keep link rows))))
+            (is (every? #(if-let [id (link %)]
+                           (and (nil? (text %)) (seq (shared id)))
+                           (seq (text %))) rows)))
           (is (every? :ship-weapon/description weapons))
           (is (every? (comp pos-int? :ship/credits) examples))
           (is (= [500000 2500] ((juxt :ship-weapon/credits :ammo/credits-per-round)
                                 (first (filter #(= :ship-weapon/torpedo-launcher (:db/ident %)) weapons)))))
           (is (= [0.5 true] ((juxt :fitting/base-mass :fitting/scale-mass?)
                              (first (filter #(= :ship-fitting/workshop (:db/ident %)) fittings))))))
+        (testing "The shared Maintenance budget and separate ship consequences"
+          (let [rule (ships/mod-maintenance-rules snapshot)]
+            (is (= [:swn.rule/equipment-mod-maintenance 1 false 8]
+                   ((juxt :maintenance/score-rule :maintenance/active-weeks-to-failure
+                          :maintenance/parked-counts? :maintenance/minimum-repair-hours) rule)))
+            (is (not (contains? rule :maintenance/skill-multiplier)))))
+        (testing "Armor absorbs damage and AC changes the attack target"
+          (let [actions (:collection/items (ships/ship-combat-actions snapshot))
+                mods (:collection/items (ships/starship-mods snapshot))]
+            (is (= #{:skill/pilot :skill/program} (set (keep :ac/bonus-skill actions))))
+            (is (not-any? :armor/bonus-skill actions))
+            (is (= [:skill/fix] (keep :armor/bonus-skill mods)))
+            (is (= [[true 1 3]]
+                   (map (juxt :escape/against-fastest? :escape/gain-per-opponent
+                              :escape/threshold-per-opponent) (filter :escape/against-fastest? actions))))
+            (is (= [1 #{:ability/expert-skill-reroll :ability/warrior-combat-luck}]
+                   ((juxt :ship-round/uses-per-engagement :ship-round/limited-abilities)
+                    (ships/ship-round-rules snapshot))))))
+        (is (= [true 3 1] ((juxt :drill/sentient-navigator? :drill/usual-watch-crew :drill/minimum-pilots)
+                            (ships/spike-drill-rules snapshot))))
+        (is (= {104 3 105 3 106 3 107 1} (frequencies (map :section/page examples))))
+        (is (= 10 (count (set (map (juxt :section/page :ship/order) examples)))))
         (testing "Sensors use two independent columns and printed roll 16 stays ambiguous"
           (let [rows (:table/rows (ships/sensor-modifiers snapshot))
                 mishaps (:table/rows (ships/spike-drill-mishaps snapshot))]
@@ -51,8 +82,9 @@
           (doseq [ship examples
                   :let [entries (:ship/loadout ship)]]
             (is (= (count entries) (count (set (map (juxt :installation/category :installation/order) entries)))))
-            (doseq [{:installation/keys [label category order]} entries]
-              (is (= label (nth (mapcat #(str/split % #", (?![^()]*\))") (category ship)) (dec order)))))))
+            (is (every? #(and (seq (:installation/label %)) (pos-int? (:installation/order %))) entries))
+            (is (not-any? #(contains? ship %) [:ship/fittings :ship/weapons :ship/defenses]))
+            (is (str/ends-with? (:ship/drive-label ship) (str "Drive-" (:ship/drive-rating ship))))))
         (testing "Generic Fighters remain a printed label without a link to Strike Fighter"
           (is (= #{["Fighters" nil] ["Shuttle" :ship/shuttle] ["Corvettes" :ship/corvette]}
                  (set (map (juxt :bay/craft :bay/ship) (filter :bay/craft installations)))))
@@ -96,7 +128,9 @@
                    (:ship/ammunition heavy)))))
         (testing "Tons and carried craft retain their original units and labels"
           (is (= #{6 60 160 200 1000 3400} (set (keep :cargo/tons installations))))
-          (is (= "3,400 tons of cargo space" (last (:ship/fittings (by-id :ship/bulk-freighter)))))
+          (is (= ["3,400 tons of cargo space" 5]
+                 (some #(when (= 3400 (:cargo/tons %)) ((juxt :installation/label :installation/order) %))
+                       (:ship/loadout (by-id :ship/bulk-freighter)))))
           (is (= #{[:ship-fitting/ship-bay-fighter 20 "Fighters"]
                    [:ship-fitting/ship-bay-frigate 5 "Corvettes"]}
                  (set (map (juxt :installation/component :installation/count :bay/craft)

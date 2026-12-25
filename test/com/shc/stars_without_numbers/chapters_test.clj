@@ -55,7 +55,7 @@
             by-var (into {} (map (juxt identity #(% snapshot))) queries)
             results (into {} (for [[v result] by-var] [(:name (meta v)) result]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 266 (count by-var)))
+          (is (= 267 (count by-var)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
@@ -101,7 +101,8 @@
                         rows (:sections/items (results name))]]
             (is (= (count rows) (count (set (map (juxt :section/page :section/index) rows)))) (str name))
             (is (every? #(and (<= start (:section/page %) end)
-                              (if-let [link (some (set (keys %)) [:section/sequence :section/world-tag :section/catalog
+                              (if-let [link (some (set (keys %)) [:section/background :section/class :section/discipline :section/technique
+                                                                :section/sequence :section/world-tag :section/catalog
                                                                 :section/rule :section/table :section/action :section/combat-action
                                                                 :section/lens :section/focus :section/alien-origin])]
                                 (= #{:section/page :section/index link} (set (keys (dissoc % :section/title))))
@@ -196,21 +197,26 @@
             (doseq [row (concat rolls (:table/rows (results 'torching-table))
                                 (:table/rows (results 'bonus-skill-table))
                                 (:table/rows (results 'psychic-skill-table)))]
-              (is (= (or (:table/result row)
-                         (let [name (names (:row/skill row))
-                               level (:action/level (by-id (:table/action row)))]
-                           (if level (str name "-" level) name)))
+              (is (= (or (:table/result row) (names (:row/skill row)))
                      (label (:table/action row)))))
+            (is (not-any? #(re-find #"\d" (name (:db/ident %))) (:collection/items training)))
+            (is (every? #(zero? (:skill/level %)) (:table/rows (results 'psychic-skill-table))))
+            (is (= [{:slot/training :training/start-telepathy :skill/level 0}
+                    {:slot/training :training/start-telepathy :skill/level 5}]
+                   (character/quick-skill-actions ["Telepathy-0" "Telepathy-5"])))
             (doseq [bg (concat backgrounds (:table/rows (results 'background-skills-table)))]
-              (is (= (:background/quick-skills bg) (mapv (comp label :slot/training) (:background/quick-actions bg)))))
+              (is (= (:background/quick-skills bg)
+                     (mapv #(str (label (:slot/training %)) "-" (:skill/level %))
+                           (:background/quick-actions bg)))))
             (doseq [bg backgrounds]
-              (is (= (:background/free-skill bg) (label (:background/free-action bg))))
+              (is (= (:background/free-skill bg)
+                     (str (label (:background/free-action bg)) "-" (:background/free-level bg))))
               (is (some #{(:background/free-action bg)} (map :slot/training (:background/quick-actions bg)))))
-            (is (= :training/work-0 (:background/free-action (first (filter #(= "Worker" (:background/name %)) backgrounds)))))
+            (is (= :training/start-work (:background/free-action (first (filter #(= "Worker" (:background/name %)) backgrounds)))))
             (is (= standard (:action/skills (by-id :training/any-skill))))
             (is (= #{:skill/stab :skill/punch :skill/shoot} (:action/skills (by-id :training/any-combat))))
             (is (= #{:skill/stab :skill/shoot} (:action/skills (by-id :training/stab-or-shoot))))
-            (is (= #{:skill/shoot :skill/trade} (:action/skills (by-id :training/shoot-or-trade-0))))
+            (is (= #{:skill/shoot :skill/trade} (:action/skills (by-id :training/start-shoot-or-trade))))
             (is (= #{:training/any-skill} (:training/excluded-picks training)))
             (is (= #{:background/learning} (:training/pick-from training)))
             (is (= [2 3 true] ((juxt :training/pick-count :training/maximum-rolls :training/quick-includes-free?) training)))
@@ -605,7 +611,7 @@
           (let [sections (:sections/items (results 'psionics-rules))
                 rules (map results '[system-strain-rules bending-the-future-rules using-and-detecting-telepathy-rules])]
             (is (not-any? :db/ident sections))
-            (is (= (set (map (juxt :section/page :db/ident) rules))
+            (is (= (conj (set (map (juxt :section/page :db/ident) rules)) [31 :swn.rule/torching])
                    (set (map (juxt :section/page :section/rule) (filter :section/rule sections)))))
             (doseq [[rule start] (map vector rules ["Many curative" "Everything a precog" "Telepathy operates"])]
               (is (str/starts-with? (:rule/description rule) start))
@@ -751,7 +757,8 @@
                         items (:collection/items (results effects))]]
             (testing (str catalog)
               (is (= (count rows) (count items) (count (set (map field items)))))
-              (is (every? #(not (str/blank? (text %))) items))))
+              (let [shared (into {} (map (juxt :db/ident text)) (:catalog/descriptions (results effects)))]
+                (is (every? #(not (str/blank? (or (text %) (shared (:ship-fitting/common-description %))))) items)))))
           (let [by-id (fn [query] (into {} (map (juxt :db/ident identity)) (:collection/items (results query))))
                 implants (by-id 'cyberware-effects)
                 grants (by-id 'cyberware-abilities)
@@ -884,7 +891,7 @@
                 (try
                   (let [db (d/db game)]
                     (is (= (count records) (count (d/datoms db :ave :resource/query))))
-                    (is (= 1605 (count (d/datoms db :ave :db/ident))))
+                    (is (= 1629 (count (d/datoms db :ave :db/ident))))
                     (is (= (set (ch/query-symbols {}))
                            (set (d/q '[:find [?q ...] :where [_ :resource/query ?q]] db))))
                     (testing "Primary world generation preserves the order of the five linked tables"
@@ -954,6 +961,25 @@
                         (doseq [bg profiles]
                           (is (= 1 (count (filter #{(:background/free-action bg)}
                                                   (map :slot/training (:background/quick-actions bg)))))))))
+                    (testing "Starting ranks and conversion examples join through one skill"
+                      (is (= #{[:skill/telepathy 0 9 5] [:skill/metapsionics 0 7 3]
+                               [:skill/biopsionics 0 2 1]}
+                             (d/q '[:find ?id ?start ?old ?converted
+                                    :where
+                                    [?row :row/skill ?skill]
+                                    [?row :skill/level ?start]
+                                    [?skill :db/ident ?id]
+                                    [?example :conversion/skill ?skill]
+                                    [?example :conversion/old-rating ?old]
+                                    [?example :skill/level ?converted]] db))))
+                    (testing "Faction goals use the same categories as the asset catalog"
+                      (is (= #{[:faction/cunning 25] [:faction/force 26] [:faction/wealth 25]}
+                             (set (d/q '[:find ?category (count ?asset)
+                                         :where
+                                         [?goal :goal/rival-only? true]
+                                         [?goal :goal/destroy-category ?category]
+                                         [?asset :asset/category ?category]
+                                         [?asset :asset/hp _]] db)))))
                     (testing "A named skill and its training action lead to the same definition"
                       (is (= 25 (count (d/q '[:find ?row
                                               :where
@@ -1127,8 +1153,10 @@
                         (is (= n (count (d/q '[:find ?grant :in $ ?edge :where
                                                [?grant ?edge ?owner] [?owner :db/ident _]]
                                              db edge))) (str edge)))
-                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 114 :section/table 127 :section/catalog 44
-                                                    :section/lens 20 :section/focus 3 :section/alien-origin 11 :section/sequence 2 :section/world-tag 100 :section/action 4 :section/combat-action 15 :strain/rule 55
+                      (doseq [[attribute expected] {:discipline/rule 3 :section/rule 115 :section/table 141 :section/catalog 55
+                                                    :section/background 20 :section/class 7 :section/discipline 6
+                                                    :section/technique 69 :torching/table 1 :score/attribute 48
+                                                    :section/lens 20 :section/focus 28 :section/alien-origin 11 :section/sequence 4 :section/world-tag 100 :section/action 4 :section/combat-action 15 :strain/rule 55
                                                     :row/crisis 10 :crisis/save 1 :crew/no-npc-save 1
                                                     :mishap/recheck 3 :healing/add-skill 1 :stim/unwilling-save 1
                                                     :purchase/granted-asset 1 :attack/during 1 :homeworld/inherits 1}]
@@ -1153,7 +1181,21 @@
                                     [?g :ability/combat-action ?a]
                                     [?g :ability/type ?type]
                                     [?g :ability/duration ?duration]] db))))
-                    (is (= 99 (count (d/q '[:find ?a :where
+                    (testing "Pilot is the only eligible skill for both Starfarer and the VI Vehicle Bot"
+                      (is (= #{:focus/starfarer :focus/vi-vehicle-bot}
+                             (set (d/q '[:find [?id ...]
+                                         :where
+                                         [?skill :db/ident :skill/pilot]
+                                         [?bonus :ability/eligible-skills ?skill]
+                                         (not-join [?bonus ?skill]
+                                           [?bonus :ability/eligible-skills ?other]
+                                           [(!= ?other ?skill)])
+                                         [?bonus :ability/type :ability/bonus-skill]
+                                         [?bonus :ability/level 1]
+                                         [?bonus :ability/focus ?owner]
+                                         [?owner :db/ident ?id]
+                                         [?owner :focus/abilities ?bonus]] db)))))
+                    (is (= 106 (count (d/q '[:find ?a :where
                                              [?f :focus/abilities ?a]
                                              [?a :ability/focus ?f]] db))))
                     (is (= #{[:ability/reload 1] [:ability/miss-damage 2]}
@@ -1434,6 +1476,25 @@
                         resources/reference-attributes))))
   (testing "Relationships to definitions are registered for publication"
     (is (every? resources/reference-attributes
-                [:technique/discipline :armor/category :focus/bonus-skill
+                [:technique/discipline :armor/category :armor/improvement-skill
                  :slot/training :slot/focus-choice :table/class :mount/vehicle
                  :item/definition :attack/asset :faction-tag/goal]))))
+
+(deftest faction-category-upgrade
+  (let [conn (d/create-conn nil {:swn/derived {:db/valueType :db.type/boolean}
+                                 :asset/category {:db/valueType :db.type/string}})
+        records [{:resource/query 'assets :db/ident :asset/example :asset/category :faction/force}
+                 {:resource/query 'goals :goal/destroy-category :faction/force}]]
+    (try
+      (d/transact! conn [[:db/add 1 :asset/category "Force"]])
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Incompatible resource schema"
+                            (db/replace-resources! conn records)))
+      (is (= "Force" (:v (first (d/datoms (d/db conn) :ave :asset/category)))))
+      (d/transact! conn [[:db/add 1 :swn/derived true]])
+      (db/replace-resources! conn records)
+      (is (= :faction/force
+             (d/q '[:find ?category .
+                    :where
+                    [_ :asset/category ?category]
+                    [_ :goal/destroy-category ?category]] (d/db conn))))
+      (finally (d/close conn)))))

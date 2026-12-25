@@ -35,7 +35,11 @@
         {:section/table :swn.table/reward} {:section/table :swn.table/civilized-ongoings}
         {:section/table :swn.table/wilderness-ongoings}]
    185 [{:section/table :swn.table/hazard}]
-   186 [nil {:section/table :swn.table/adventure-seeds}]})
+   186 [nil {:section/table :swn.table/adventure-seeds}]
+   187 [{:section/table :swn.table/adventure-seeds}]
+   188 [{:section/table :swn.table/adventure-seeds}]
+   189 [{:section/table :swn.table/adventure-seeds}]
+   190 [{:section/table :swn.table/adventure-seeds}]})
 
 (defn adventure-creation-rules
   {:query/book :stars-without-number :query/chapter :adventure-creation

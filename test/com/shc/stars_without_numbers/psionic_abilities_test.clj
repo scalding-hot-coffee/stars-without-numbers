@@ -33,10 +33,24 @@
                         key [id (:technique/level row)]
                         items (sort-by :ability/order (by-source key))
                         text (or (:technique-level/text row) (:technique/description row))]]
-            (is (every? (comp not str/blank? :ability/description) items) (str key))
             (is (= (range 1 (inc (count items))) (map :ability/order items)) (str key))
-            (is (= text (str/join (if (= id :technique/telekinetic-armory) "\n\n" " ")
-                                  (map :ability/description items))) (str key))))
+            (if (or (= 1 (count items)) (= :technique/telekinetic-manipulation id))
+              (is (not-any? :ability/description items) (str key))
+              (is (= text (str/join (if (= id :technique/telekinetic-armory) "\n\n" " ")
+                                    (map :ability/description items))) (str key))))
+          (is (= 34 (count (keep :ability/description grants)))))
+        (testing "Reading order includes the disciplines, every power and the consequences of torching"
+          (let [rows (:sections/items (psi/psionics-rules snapshot))
+                rule (:torching/rule (psi/torching-actions snapshot))
+                table (psi/torching-table snapshot)]
+            (is (= (set (range 29 44)) (set (map :section/page rows))))
+            (is (= (set (map :db/ident (:collection/items (psi/disciplines snapshot))))
+                   (set (keep :section/discipline rows))))
+            (is (= (set (map first (keys by-source))) (set (keep :section/technique rows))))
+            (is (= (:db/ident table) (:torching/table rule) (some :section/table rows)))
+            (is (= 6 (count (:table/rows table))))
+            (is (str/includes? (:rule/description rule) "Feral psychics"))
+            (is (not (str/includes? (:rule/description rule) "d6 Torching Result")))))
         (testing "A single augmentation pays for the bonus and temporary HP"
           (let [[activation bonus hp] (sort-by :ability/order
                                                 (by-source [:technique/holistic-optimization-patterning 4]))]

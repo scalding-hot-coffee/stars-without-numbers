@@ -42,6 +42,11 @@
                                   sector/population-sizes sector/planetary-tech-levels])
                 rows (mapcat :table/rows tables)]
             (is (= (set (map :db/ident tags)) (set (keep :section/world-tag sections))))
+            (is (= (set (range 129 172)) (set (map :section/page sections))))
+            (is (= (set (map :section/page profiles))
+                   (set (keep #(when (:section/catalog %) (:section/page %)) sections))))
+            (is (= :swn.rule/faction-creation
+                   (:sector/faction-creation-rule (sector/sector-faction-rules snapshot))))
             (is (= 35 (count profiles)))
             (is (= 55 (count rows)))
             (is (= (set (map :db/ident profiles)) (set (map :row/world-type rows))))

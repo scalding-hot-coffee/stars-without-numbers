@@ -8,7 +8,7 @@ records and selected source passages, not a line-by-line rules verification.
 
 ## Implemented changes
 
-The revised edition has 266 published queries, two intermediate queries and 1,605 named entities.
+The revised edition has 267 published queries, two intermediate queries and 1,629 named entities.
 
 ### Review by printed chapter
 
@@ -27,9 +27,22 @@ results before and after publication on a copy of the source database.
 | The History of Space | 2 | Thirty-one events, including both entries for 2665, ordered across two pages. |
 | Sector Creation | 19 | Five ordered world tables, 100 tags and 1,636 individual suggestions. |
 | Adventure Creation | 18 | One hundred seeds, 16 rewards, independent rolls and alternative XP methods. |
-| Xenobestiary | 26 | Twenty alien lenses, three VI origins and all 216 poison combinations. |
+| Xenobestiary | 27 | Twenty alien lenses, three VI origins and all 216 poison combinations. |
 | Factions | 22 | Eleven goals, 75 asset descriptions and 30 holdings across eight examples. |
 | Game Master Resources | 11 | Twenty name tables and 24 one-roll tables with 2,240 results. |
+
+### Checks after a fresh import
+
+The combined edition contains 4,361 uses of 467 registered relationship
+fields. Each target resolves to a single identity. All 48 quick character
+scores join to their attribute definitions. All 118 psionic grants remain
+available, including 34 with distinct clause text. The remaining grants
+use the text of the technique or its core level.
+
+The 75 ordinary faction assets and one tag-specific asset share the same
+category keys as the goals. Eligibility also depends on the goal. Three
+goals specify rival ownership. Their initial category join yields 25
+Cunning, 26 Force and 25 Wealth assets before ownership filtering.
 
 ### Earlier review
 

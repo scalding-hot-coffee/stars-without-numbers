@@ -22,8 +22,10 @@
                  (case [page index]
                    [232 2] (update-in section [:section/paragraphs (dec (count paragraphs))]
                                       clojure.string/replace #" ex-$" "")
-                   [233 0] (update-in section [:section/paragraphs 0]
-                                      clojure.string/replace #"^travaganza " "extravaganza ")
+                   [233 0] (-> section
+                               (assoc :section/title "Skill Checks")
+                               (update-in [:section/paragraphs 0]
+                                          clojure.string/replace #"^travaganza " "extravaganza "))
                    section)))
           sections)))
 
@@ -243,7 +245,7 @@
   [db]
   (let [rule
         (d/q '[:find ?rule .
-               :in [?section ...]
+               :in [?section ...] ?pair ?original ?converted
                :where
                [(get ?section :section/page) ?page]
                [(= ?page 236)]
@@ -256,13 +258,31 @@
                [(clojure.string/includes? ?text "halve them, and round down")]
                [(clojure.string/includes? ?text "above level-0")]
                [(clojure.string/includes? ?text "one additional technique for each discipline")]
-               [(hash-map :rule/name ?title :section/page ?page :rule/description ?description
+               [(re-find ?pair ?text) [_ ?old ?primary ?new]]
+               [(re-seq ?original ?old) ?ratings]
+               [(re-seq ?converted ?new) ?levels]
+               [(q [:find (distinct ?example) .
+                    :in [?before ...] [?after ...] ?primary
+                    :where
+                    [(identity ?before) [_ ?name ?prior]]
+                    [(identity ?after) [_ ?name ?current]]
+                    [(com.shc.stars-without-numbers.chapters.shared/label-ident "skill" ?name) ?skill]
+                    [(= ?name ?primary) ?main]
+                    [(parse-long ?prior) ?rating]
+                    [(parse-long ?current) ?level]
+                    [(hash-map :conversion/skill ?skill :conversion/primary? ?main
+                               :conversion/old-rating ?rating :skill/level ?level) ?example]]
+                   ?ratings ?levels ?primary) ?examples]
+               [(hash-map :conversion/examples ?examples
+                          :rule/name ?title :section/page ?page :rule/description ?description
                           :db/ident :swn.rule/psionic-conversion
                           :conversion/effort-rule :swn.rule/effort
                           :conversion/discipline-divisor 2 :conversion/primary-rounding :rounding/up
                           :conversion/secondary-rounding :rounding/down :conversion/minimum-technique-level 1
                           :conversion/free-per-level 1 :conversion/extra-per-discipline 1) ?rule]]
-             (gm-sections db))]
+             (gm-sections db)
+             #"a primary ((\w+) [^0-9]+\d+.*?) would be converted to ([^.]+)"
+             #"([A-Z]\w+) (?:disc\w+ of )?(\d+)" #"(\w+)-(\d+)")]
     (when-not rule (throw (ex-info "Missing Converting Psionics" {:page 236})))
     (resource #'psionic-conversion-rules rule)))
 

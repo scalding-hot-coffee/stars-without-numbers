@@ -27,7 +27,10 @@
               (testing (str (:db/ident item))
                 (is (= #{(:db/ident item)} (set (map owner grants))))
                 (is (= (range 1 (inc (count grants))) (map :ability/order grants)))
-                (is (= (description item) (str/join " " (map :ability/description grants))))))))
+                (if (= 1 (count grants))
+                  (is (and (seq (description item)) (nil? (:ability/description (first grants)))))
+                  (is (= (description item) (str/join " " (map :ability/description grants)))))))))
+        (is (= {82 4 83 4 84 8 85 8} (frequencies (map :section/page implants))))
         (testing "Activating Twitchlock, taking its penalty and spending Strain are distinct"
           (let [implant (by-id :cyberware/twitchlock-actuators)
                 grants (map by-id (:cyberware/abilities implant))
@@ -131,6 +134,8 @@
           (is (= 32 (count by-id)))
           (is (= {87 4 88 11} (frequencies (map :section/page weapons))))
           (is (= 8 (count (filter :strain/rule artifacts))))
+          (is (= #{:weapon-type/projectile} (:artifact/weapon-types (by-id :artifact/valiance-arms))))
+          (is (= #{:weapon-type/laser :weapon-type/plasma} (:artifact/weapon-types (by-id :artifact/fiat-lux))))
           (is (every? (comp seq :artifact/description) artifacts))
           (is (= [:armor/storm-armor 21 2]
                  ((juxt :artifact/base-armor :armor/base-ac :damage/reduction-per-instance)

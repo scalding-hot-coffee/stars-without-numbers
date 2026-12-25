@@ -9,7 +9,8 @@
     (is (= #{[:ability/ironhide-1-armor 15]
              [:ability/telekinetic-armory-1-armor 15]
              [:ability/stutterjump-3-armor 20]
-             [:ability/cyberware-dermal-armor-armor 16]}
+             [:ability/cyberware-dermal-armor-armor 16]
+             [:ability/vi-vehicle-bot-armor 10]}
            (d/q '[:find ?id ?base
                   :where
                   [?grant :ability/type :ability/armor]

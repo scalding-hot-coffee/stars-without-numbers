@@ -120,6 +120,10 @@
             (is (= [:save/evasion :skill/fix nil nil]
                    ((juxt :blast/save :blast/shape-skill :weapon/attributes :magazine/rounds)
                     (by-weapon :weapon/demo-charge))))
+            (doseq [[id inner outer] [[:weapon/demo-charge 20 40] [:weapon/wheatcutter-belt 10 20]]]
+              (is (= [inner outer nil nil]
+                     ((juxt :blast/inner-radius-meters :blast/outer-radius-meters
+                            :range/normal-meters :range/maximum-meters) (by-weapon id)))))
             (is (= 7 (count (filter :magazine/rounds (items gear/heavy-weapon-effects)))))
             (is (= 42 (count weapons) (count by-weapon)))
             (is (every? #(and (<= 66 (:section/page %) 69) (not (str/blank? (description (:db/ident %))))) weapons))

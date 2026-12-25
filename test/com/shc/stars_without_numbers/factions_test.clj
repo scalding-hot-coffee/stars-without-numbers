@@ -25,6 +25,10 @@
                               (profiles :asset/force-capital-fleet)))))
         (testing "Goals, combat and tests have different requirements"
           (is (= 11 (count goals)))
+          (is (= 3 (count (filter :goal/rival-only? goals))))
+          (is (not-any? #{"" "-"} (keep :asset/note assets)))
+          (is (= (set (map :asset/category assets))
+                 (set (map :category/key (:asset/categories (factions/faction-assets snapshot))))))
           (is (= #{["Exchange Consulate" 4 :faction-action/attack]}
                  (d/q '[:find ?name ?turns ?forbidden
                         :in [?tag ...] [?goal ...]

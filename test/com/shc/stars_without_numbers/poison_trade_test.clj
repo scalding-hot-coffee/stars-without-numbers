@@ -30,7 +30,15 @@
             (is (= (set (map :db/ident intervals)) (set (mapcat (juxt :row/onset :row/duration) rows))))
             (is (every? #(= #{:table/roll :row/poison-effect :row/onset :row/duration} (set (keys %))) rows))
             (is (not-any? #(or (:poison/onset %) (:poison/duration %)) effects))
-            (is (= [["1d4" :poison/onset]]
+            (let [roll (into {} (map (juxt :table/roll identity)) rows)
+                  interval (into {} (map (juxt :db/ident identity)) intervals)
+                  damage (by-id (:row/poison-effect (roll 3)))
+                  repeat-field (:poison/repeat-interval damage)]
+              (is (= [1 :time/minute] ((juxt :interval/count :interval/unit)
+                                       (interval (get (roll 4) repeat-field)))))
+              (is (= "1d6 hours" (:interval/text (interval (:row/duration (roll 5))))))
+              (is (:interval/instant? (interval (get (roll 1) repeat-field)))))
+            (is (= [["1d4" :row/onset]]
                    (map (juxt :poison/damage-dice :poison/repeat-interval)
                         (filter :poison/damage-dice effects))))))
         (testing "On a risk roll of two only a deal where the party bargained goes wrong"

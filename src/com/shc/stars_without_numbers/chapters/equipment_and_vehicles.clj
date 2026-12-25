@@ -135,7 +135,7 @@
    64 [:swn.rule/armor [1 0 1] :swn.catalog/armor-categories :swn.rule/shield]
    65 [:swn.table/armor-items]
    66 [:swn.rule/ranged-weapons :swn.rule/burst [2 0 1] :swn.catalog/weapon-families :swn.rule/energy-weapon]
-   67 [:swn.table/ranged-weapons]
+   67 [:swn.table/ranged-weapons :swn.catalog/weapon-families]
    68 [[0] [1 0 1] :swn.catalog/weapon-families [1 4] :swn.rule/other-melee :swn.rule/shock :swn.table/melee-weapons]
    69 [:swn.rule/heavy-weapons :swn.rule/suppression :swn.table/heavy-weapons]
    70 [:swn.rule/equipment-packing :swn.table/ammo-and-power :swn.table/communications
@@ -152,8 +152,8 @@
    79 [[0 0 1]]
    80 [:swn.table/drones [1] :swn.rule/drone-piloting :swn.rule/drone-combat [4 0 1]]
    81 [:swn.rule/drone-repair :swn.table/drone-fittings]
-   82 [:swn.rule/cyberware]
-   83 [:swn.table/cyberware]
+   82 [:swn.rule/cyberware :swn.catalog/cyberware]
+   83 [:swn.table/cyberware :swn.catalog/cyberware]
    84 [:swn.catalog/cyberware]
    85 [:swn.catalog/cyberware]
    86 [[0] [1 0 1] :swn.catalog/artifact-armor]
@@ -748,9 +748,13 @@
                              :ammo/item :equipment/ammo-20-rounds :heavy/ignores-vehicle-armor? false) ?facts])
              (and [(= ?id :weapon/vortex-cannon)]
                   [(hash-map :weapon/silent? true :vortex/dedicated-fighting-vehicle-only? true) ?facts]))
-           [(merge ?row ?mode ?stats ?facts ?source) ?weapon]
+           (or-join [?id ?normal ?maximum ?distance]
+             (and [(contains? #{:weapon/demo-charge :weapon/wheatcutter-belt} ?id)]
+                  [(hash-map :blast/inner-radius-meters ?normal :blast/outer-radius-meters ?maximum) ?distance])
+             (and [(not (contains? #{:weapon/demo-charge :weapon/wheatcutter-belt} ?id))]
+                  [(hash-map :range/normal-meters ?normal :range/maximum-meters ?maximum) ?distance]))
+           [(merge ?row ?mode ?stats ?facts ?source ?distance) ?weapon]
            [(assoc ?weapon :db/ident ?id :section/page ?page :heavy/rule :swn.rule/heavy-weapons
-                   :range/normal-meters ?normal :range/maximum-meters ?maximum
                    :damage/dice ?dice) ?entry]]
          (weapon-descriptions (:table/rows (heavy-weapons-source db))
                               (equipment-sections db))
@@ -1409,6 +1413,9 @@
          [(clojure.string/join " " ?pieces) ?joined]
          [(clojure.string/replace ?joined "in- cluding" "including") ?prose]
          [(re-seq ?pattern ?prose) [[_ ?heading ?description]]]
+         [(str ?heading ": ") ?label]
+         [(seq ?ordered) [[?page-number ?page-text]]]
+         [(clojure.string/includes? ?page-text ?label)]
          ;; Two prose headings differ in number from the catalog on page 83.
          [(get {"Holoskin Emitter" "Holoskin Emitters"
                 "Immunofiltration Systems" "Immunofiltration System"} ?heading ?heading) ?name]
@@ -1427,7 +1434,7 @@
            (and [(not= ?heading ?name)] [(hash-map :cyberware/heading ?heading) ?alias]))
          [(merge ?row ?settings ?alias) ?implant]
          [(assoc ?implant :db/ident ?id :cyberware/rule :swn.rule/cyberware
-                 :cyberware/description ?description) ?entry]]
+                 :section/page ?page-number :cyberware/description ?description) ?entry]]
        (:table/rows (cyberware-source db)) (equipment-sections db)
        #"^Cyberware Cost .*?hyper-precise accuracy "
        #"([A-Z]\w+(?: [A-Z]\w+)*): (.*?)(?= [A-Z]\w+(?: [A-Z]\w+)*: |\z)"))
@@ -1522,7 +1529,7 @@
                                      :strain/rule :swn.rule/system-strain :strain/per-use 1
                                      :override/requires-success? true)) ?grants])
              (and [(= ?name "Gecko Anchors")]
-                  [(vector (hash-map :ability/type :ability/climbing :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/climbing
                                      :movement/sheer-surfaces? true
                                      :movement/normal-encumbrance-only? true)) ?grants])
              (and [(= ?name "Ghost Talker Transceiver")]
@@ -1532,10 +1539,10 @@
                            (hash-map :ability/type :ability/off-grid :ability/description ?part1
                                      :transmit/meters 20000 :receive/meters 100000)) ?grants])
              (and [(= ?name "Holdout Cavity")]
-                  [(vector (hash-map :ability/type :ability/concealment :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/concealment
                                      :conceal/automatic-below-tl 4)) ?grants])
              (and [(= ?name "Holoskin Emitters")]
-                  [(vector (hash-map :ability/type :ability/disguise :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/disguise
                                      :ability/action :action/main :disguise/size-must-match? true
                                      :disguise/study-minutes 5)) ?grants])
              (and [(= ?name "Identity Submersion Trigger")]
@@ -1556,7 +1563,7 @@
                                      :resist/exceptional-threat-extra-save? true
                                      :resist/save-if-none? true)) ?grants])
              (and [(= ?name "Induced Coma Trigger")]
-                  [(vector (hash-map :ability/type :ability/coma :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/coma
                                      :coma/maximum-weeks 2 :coma/equal-recovery-time? true
                                      :coma/halts-healing? true
                                      :implant/condition-rules #{:swn.rule/disease :swn.rule/poison})) ?grants])
@@ -1582,7 +1589,7 @@
                            (hash-map :ability/type :ability/concealment :ability/description ?part1
                                      :conceal/medical-exam-required? true)) ?grants])
              (and [(= ?name "Prosthetic Limb")]
-                  [(vector (hash-map :ability/type :ability/prosthesis :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/prosthesis
                                      :implant/replaces-limb? true)) ?grants])
              (and [(= ?name "Revenant Wiring")]
                   [(clojure.string/split ?text (re-pattern " (?=The stress produced)")) [?part0 ?part1]]
@@ -1593,7 +1600,7 @@
                            (hash-map :ability/type :ability/revival-penalty :ability/description ?part1
                                      :revival/chance-divisor 2)) ?grants])
              (and [(= ?name "Slowtime Window")]
-                  [(vector (hash-map :ability/type :ability/surprise-immunity :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/surprise-immunity
                                      :initiative/surprise-immunity? true
                                      :initiative/requires-activation? true
                                      :strain/rule :swn.rule/system-strain :strain/per-activation 1)) ?grants])
@@ -1614,7 +1621,7 @@
                            (hash-map :ability/type :ability/ping :ability/description ?part1
                                      :transmit/meters 5000)) ?grants])
              (and [(= ?name "Toxin Injector")]
-                  [(vector (hash-map :ability/type :ability/poison :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/poison
                                      :toxin/save :save/physical :save/modifier -2
                                      :strain/rule :swn.rule/system-strain :strain/per-attack 2
                                      :toxin/automatic-on-unsuspecting-contact? true
@@ -1874,18 +1881,18 @@
            [(get ?profile :mod/description) ?text]
            (or-join [?name ?text ?grants]
              (and [(= ?name "Autotargeting")]
-                  [(vector (hash-map :ability/type :ability/accuracy :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/accuracy
                                      :mod/target :item/weapon :attack/modifier 1)) ?grants])
              (and [(= ?name "Boosted")]
-                  [(vector (hash-map :ability/type :ability/damage :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/damage
                                      :mod/target :item/weapon :damage/bonus 2)) ?grants])
              (and [(= ?name "Bubbleseal")]
-                  [(vector (hash-map :ability/type :ability/vacc-suit :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/vacc-suit
                                      :mod/target :item/armor :protection/minutes 60
                                      :protection/equipment :equipment/vacc-suit
                                      :protection/automatic-low-pressure? true :protection/manual? true)) ?grants])
              (and [(= ?name "Concealed")]
-                  [(vector (hash-map :ability/type :ability/concealment :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/concealment
                                      :mod/target :item/device :conceal/defeats-tl 4
                                      :conceal/defeats-physical-inspection? false)) ?grants])
              (and [(= ?name "Customized")]
@@ -1897,7 +1904,7 @@
                                      :mod/target :item/armor :mod/designated-user? true
                                      :armor/ac-bonus 1)) ?grants])
              (and [(= ?name "Extended Magazine")]
-                  [(vector (hash-map :ability/type :ability/capacity :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/capacity
                                      :mod/target :item/firearm :magazine/multiplier 2)) ?grants])
              (and [(= ?name "Flexible")]
                   [(clojure.string/split ?text (re-pattern " (?=and increased)")) [?part0 ?part1]]
@@ -1908,20 +1915,20 @@
                                      :mod/target :item/armor :mod/designated-user? false
                                      :encumbrance/change 1)) ?grants])
              (and [(= ?name "High Efficiency")]
-                  [(vector (hash-map :ability/type :ability/duration :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/duration
                                      :mod/target :item/device :duration/increase-percent 50
                                      :mod/requires-duration? true)) ?grants])
              (and [(= ?name "Infinite Magazine")]
-                  [(vector (hash-map :ability/type :ability/ammunition :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/ammunition
                                      :mod/target :item/firearm :magazine/self-replenishing? true)) ?grants])
              (and [(= ?name "Infinite Power")]
-                  [(vector (hash-map :ability/type :ability/power :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/power
                                      :mod/target :item/device :power/unlimited-cell :cell/type-a)) ?grants])
              (and [(= ?name "Phasing")]
-                  [(vector (hash-map :ability/type :ability/accuracy :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/accuracy
                                      :mod/target :item/weapon :attack/modifier 1)) ?grants])
              (and [(= ?name "Polymorphic Blending")]
-                  [(vector (hash-map :ability/type :ability/disguise :ability/description ?text
+                  [(vector (hash-map :ability/type :ability/disguise
                                      :mod/target :item/armor :armor/disguisable? true
                                      :armor/retains-encumbrance? true)) ?grants]))
            [(count ?grants) ?n]
@@ -2087,7 +2094,7 @@
            [(parse-long ?hours) ?delay]
            [(hash-map :db/ident :swn.rule/equipment-mod-maintenance :rule/name ?title
                       :section/page 90 :rule/description ?text
-                      :mod/skill :skill/fix :maintenance/toolbox :equipment/toolkit-postech
+                      :maintenance/skill :skill/fix :maintenance/toolbox :equipment/toolkit-postech
                       :maintenance/attributes #{:attribute/intelligence :attribute/constitution}
                       :maintenance/skill-multiplier 3 :maintenance/dedicated-hours-per-day 16
                       :maintenance/dedicated-multiplier 2 :maintenance/mod-fails-hours ?delay
@@ -2275,8 +2282,11 @@
                                        :artifact/unlimited-projectile-ammo? true)) ?facts])
              (and [(= ?id :artifact/windcutter)]
                   [(hash-map :artifact/shock-effective-ac 10 :artifact/full-vehicle-damage? true) ?facts])
-             (and [(contains? #{:artifact/fiat-lux :artifact/nightfall-combine :artifact/valiance-arms
-                                :artifact/convergence-weaponry} ?id)]
+             (and [(= ?id :artifact/valiance-arms)]
+                  [(hash-map :artifact/weapon-types #{:weapon-type/projectile}) ?facts])
+             (and [(= ?id :artifact/fiat-lux)]
+                  [(hash-map :artifact/weapon-types #{:weapon-type/laser :weapon-type/plasma}) ?facts])
+             (and [(contains? #{:artifact/nightfall-combine :artifact/convergence-weaponry} ?id)]
                   [(identity {}) ?facts]))
            [(merge ?item ?modifiers ?facts) ?entry]]
          (d/q artifact-query (equipment-sections db) 87 88 artifact-entry)

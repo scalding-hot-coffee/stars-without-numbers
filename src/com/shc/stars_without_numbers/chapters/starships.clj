@@ -2,7 +2,7 @@
   (:require [clojure.string :as str]
             [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared
-             :refer [resource index-table prose table dice-table cell-value running-head
+             :refer [resource index-table prose table dice-table cell-value
                      chapter-rules stat-table roll-table]]))
 
 ;;; Starships
@@ -242,7 +242,10 @@
            :where
            [(get ?source :rule/description) ?text]
            [(clojure.string/includes? ?text "15 minutes")]
+           [(clojure.string/includes? ?text "reroll skill checks or ensure automatic hits once per engagement")]
            [(assoc ?source :db/ident :swn.rule/ship-round
+                   :ship-round/limited-abilities #{:ability/expert-skill-reroll :ability/warrior-combat-luck}
+                   :ship-round/uses-per-engagement 1
                    :ship-round/minutes 15 :ship-round/die "1d8" :ship-round/pc-wins-ties? true
                    :ship-round/attributes #{:attribute/intelligence :attribute/dexterity}
                    :ship-round/reroll? false :ship-round/captain-orders-departments? true
@@ -377,8 +380,8 @@
    :query/pages [95 95] :query/kind :entities
    :resource/kind :collection :resource/entity :hull :resource/name "Hull Type"}
   [db]
-  (assoc (resource #'hull-crew :collection/items
-    (d/q '[:find (distinct ?entry) .
+  (let [rows
+    (d/q '[:find ?entry ?shared
            :in [?row ...] ?crew ?number [?section ...] ?pattern ?credits
            :where
            [(get ?section :section/page) ?page]
@@ -395,12 +398,24 @@
            [(re-matches ?crew ?range) [_ ?low ?high]]
            [(?number ?low) ?minimum]
            [(?number ?high) ?maximum]
-           [(assoc ?hull :db/ident ?id :hull/rule :swn.rule/hull :section/page ?page
-                   :hull/description ?description :hull/credits ?price
+           (or-join [?heading ?description ?page ?shared ?details]
+             (and [(= ?heading "Stations")]
+                  [(hash-map :db/ident :hull-description/stations :hull/description ?description
+                             :section/page ?page :hull/heading ?heading) ?shared]
+                  [(hash-map :hull/common-description :hull-description/stations) ?details])
+             (and [(not= ?heading "Stations")]
+                  [(hash-map) ?shared]
+                  [(hash-map :hull/description ?description) ?details]))
+           [(merge ?hull ?details) ?profile]
+           [(assoc ?profile :db/ident ?id :hull/rule :swn.rule/hull :section/page ?page
+                   :hull/credits ?price
                    :crew/minimum ?minimum :crew/maximum ?maximum) ?entry]]
          (:table/rows (hulls-source db)) #"([\d,]+)/([\d,]+)" cell-value
-         (ship-sections db) #"^([^:]+): (.*)" credits))
-         :db/ident :swn.catalog/hulls))
+         (ship-sections db) #"^([^:]+): (.*)" credits)]
+    (resource #'hull-crew
+      {:db/ident :swn.catalog/hulls
+       :collection/items (into #{} (map first) rows)
+       :catalog/descriptions (into #{} (keep (comp not-empty second)) rows)})))
 
 (defn- ship-fittings-source [db]
   (stat-table db :reference ["Ship Fitting" "Cost" "Power" "Mass" "Class" "Effect"]
@@ -498,8 +513,12 @@
              :where
              [_ :PDFTextStripper/getText ?text]
              [(re-find ?scope ?text) [_ ?pages]]
-             [(clojure.string/replace ?pages ?header "") ?body]
-             [(re-seq ?ship ?body) [?match ...]]
+             [(clojure.string/split ?pages ?header) ?parts]
+             [(map-indexed vector ?parts) [[?offset ?body]]]
+             [(+ 104 ?offset) ?page]
+             [(re-seq ?ship ?body) ?matches]
+             [(map-indexed vector ?matches) [[?index ?match]]]
+             [(inc ?index) ?order]
              [(rest ?match) ?cells]
              [(butlast ?cells) ?numbers]
              [(mapv ?value ?numbers) ?stats]
@@ -508,14 +527,11 @@
              [(re-find ?details ?raw) [_ ?weapons ?defenses ?fittings ?cost ?intro]]
              [(?clean ?intro) ?description]
              [(?clean ?cost) ?price]
-             [(clojure.string/split-lines ?weapons) ?arms]
-             [(clojure.string/split-lines ?defenses) ?armor]
-             [(clojure.string/split-lines ?fittings) ?gear]
              [(get ?ship-map :ship/name) ?name]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "ship" ?name) ?id]
              [(com.shc.stars-without-numbers.chapters.shared/label-ident "hull-type" ?name) ?hull]
              ;; Drive-1 is part of the base hull. Only higher ratings are fitting upgrades.
-             [(re-find ?drive ?fittings) [_ ?rating]]
+             [(re-find ?drive ?fittings) [?drive-label ?rating]]
              [(parse-long ?rating) ?level]
              (or-join [?fittings ?torpedoes ?supplies]
                (and [(re-find ?torpedoes ?fittings) [?label ?digits]]
@@ -577,17 +593,18 @@
              [(?credits ?wages) ?yearly]
              [(?value ?crew-size) ?crew-count]
              [(merge ?ship-map ?supplies) ?profile]
-             [(assoc ?profile :db/ident ?id :ship/hull ?hull :ship/weapons ?arms :ship/defenses ?armor
-                       :ship/drive-rating ?level :ship/loadout ?loadout :ship/fittings ?gear
+             [(assoc ?profile :db/ident ?id :ship/hull ?hull :section/page ?page :ship/order ?order
+                       :ship/drive-rating ?level :ship/loadout ?loadout :ship/drive-label ?drive-label
                         :ship/credits ?purchase :ship/maintenance :swn.rule/ship-maintenance
                        :ship/maintenance-credits ?upkeep :ship/yearly-crew-credits ?yearly
                        :ship/paid-crew ?crew-count :ship/cost ?price :ship/description ?description) ?entry]]
            db #"(?ms)^([^\n]+)\nHP: (\d+) Power: (\d+)/(\d+) free\nAC: (\d+) Mass: (\d+)/(\d+) free\nArmor: (\d+) Crew: ([\d,/]+)\nSpeed: (\d+) Hull Class: (\w+)\nCrew Skill: ([+-]\d+) NPC CP: (\d+)\n(.*?)(?=^[^\n]+\nHP:|^Building a Ship$|\z)"
            [:ship/name :ship/hp :ship/power :ship/free-power :ship/ac :ship/mass :ship/free-mass
             :ship/armor :ship/crew :ship/speed :ship/hull-class :ship/crew-skill :ship/npc-cp]
-           cell-value #"(?ms)^104• Example Starships\n(.*?)^108•" running-head
+           cell-value #"(?ms)^104• Example Starships\n(.*?)^108•"
+           #"(?m)^(?:Example Starships •105\h*|106• Example Starships|Building a Ship)\n"
            #"(?ms)^Weapons:\s*(.*?)\nDefenses:\s*(.*?)\nFittings:\s*(.*?)\nCost:\s*(.*?yearly crew cost[^\n]*)\n(.*)" prose
-           #"Drive-(\d+)" #"(\d+) Torpedoes"
+           #"(?:Spike )?Drive-(\d+)" #"(\d+) Torpedoes"
            ;; Split between entries, leaving the comma in 3,400 and weapon qualities intact.
            #"\n|, (?![^()]*\))" #"([\d,]+) tons (?:of )?cargo(?: space)?" #"(\d+) (.+)"
            #"(.+) \(([+-]\d+)/(\d+d\d+), (.+)\)" #"(.+) w/(.+)"
@@ -688,7 +705,7 @@
 
 (defn spike-transit-rules
   {:query/book :stars-without-number :query/chapter :starships
-   :query/pages [110 110] :query/kind :entities
+   :query/pages [110 111] :query/kind :entities
    :resource/kind :rule :resource/entity :spike-drill :resource/name "Making Spike Drills"}
   [db]
   (let [rule
@@ -730,7 +747,10 @@
                [(parse-long ?minutes) ?duration]
                [(parse-long ?difficulty) ?base]
                [(parse-long ?automatic) ?safe]
+               [(clojure.string/includes? ?text "other sentient-grade intellect")]
+               [(clojure.string/includes? ?text "Most ships require at least three crew members")]
                [(hash-map :db/ident :swn.rule/spike-drill
+                          :drill/sentient-navigator? true :drill/usual-watch-crew 3 :drill/minimum-pilots 1
                           :check/attribute :attribute/intelligence :check/skill :skill/pilot
                           :check/base-difficulty ?base :check/automatic-at-or-below ?safe
                           :drill/mishaps :swn.table/spike-drill-mishaps :drill/modifiers :swn.table/spike-drill-modifiers
@@ -762,11 +782,13 @@
            (or-join [?name ?facts]
              (and [(= ?name "Escape Combat")]
                   [(hash-map :check/rule :swn.rule/opposed-skill-checks
-                             :check/attributes #{:attribute/intelligence :attribute/dexterity} :check/skill :skill/pilot :check/add-speed? true :check/opposed? true :escape/gain 1 :escape/threshold 3) ?facts])
+                             :check/attributes #{:attribute/intelligence :attribute/dexterity} :check/skill :skill/pilot :check/add-speed? true :check/opposed? true
+                             :escape/against-fastest? true :escape/gain-per-opponent 1
+                             :escape/threshold-per-opponent 3) ?facts])
              (and [(= ?name "Evasive Maneuvers")]
                   [(hash-map :check/rule :swn.rule/skill-check
                              :check/attributes #{:attribute/intelligence :attribute/dexterity} :check/skill :skill/pilot :check/difficulty 9
-                             :ship-action/until-next-turn? true :armor/bonus-skill :skill/pilot :ship-action/per-round 1) ?facts])
+                             :ship-action/until-next-turn? true :ac/bonus-skill :skill/pilot :ship-action/per-round 1) ?facts])
              (and [(= ?name "Pursue Target")]
                   [(hash-map :check/rule :swn.rule/opposed-skill-checks
                              :check/attributes #{:attribute/intelligence :attribute/dexterity} :check/skill :skill/pilot :check/add-speed? true :check/opposed? true :escape/remove 1) ?facts])
@@ -788,7 +810,7 @@
              (and [(= ?name "Sensor Ghost")]
                   [(hash-map :check/rule :swn.rule/skill-check
                              :check/attribute :attribute/intelligence :check/skill :skill/program :check/difficulty 9
-                             :ship-action/until-next-turn? true :armor/bonus-skill :skill/program :ship-action/per-round 1) ?facts])
+                             :ship-action/until-next-turn? true :ac/bonus-skill :skill/program :ship-action/per-round 1) ?facts])
              (and [(= ?name "Boost Engines")]
                   [(hash-map :check/rule :swn.rule/skill-check
                              :check/attribute :attribute/intelligence :check/skill :skill/fix :check/difficulty 8 :ship-action/until-next-turn? true :speed/bonus 2) ?facts])
@@ -874,10 +896,13 @@
                [(clojure.string/join " " ?paragraphs) ?text]
                [(clojure.string/includes? ?text "Intelligence modifier plus their Constitution modifier plus three times their Fix score")]
                [(clojure.string/includes? ?text "whether for equipment or starships")]
+               [(clojure.string/includes? ?text "one week of active use")]
+               [(clojure.string/includes? ?text "at least 8 hours repairing")]
                [(hash-map :db/ident :swn.rule/mod-maintenance
-                          :maintenance/modifiers #{:attribute/intelligence :attribute/constitution}
-                          :maintenance/skill :skill/fix :maintenance/skill-multiplier 3
-                          :maintenance/shared-by #{:equipment :starship}) ?rule]]
+                          :maintenance/score-rule :swn.rule/equipment-mod-maintenance
+                          :maintenance/active-weeks-to-failure 1 :maintenance/parked-counts? false
+                          :maintenance/dependent-functions-fail? true :maintenance/minimum-repair-hours 8
+                          :maintenance/minimum-fix-as-installation? true) ?rule]]
              (ship-sections db))]
     (when-not rule (throw (ex-info "Missing Mods and Maintenance" {:page 108})))
     (resource #'mod-maintenance-rules (merge (rule-prose db 108 "Mods and Maintenance") rule))))
@@ -1043,8 +1068,8 @@
    :query/pages [96 100] :query/kind :entities
    :resource/kind :collection :resource/entity :ship-fitting :resource/name "Starship Fittings"}
   [db]
-  (assoc (resource #'ship-fitting-effects :collection/items
-    (d/q '[:find (distinct ?entry) .
+  (let [rows
+    (d/q '[:find ?entry ?shared
            :in [?row ...] [?section ...] ?requirements ?pattern ?drive
            :where
            [(get ?section :section/page) ?page]
@@ -1150,13 +1175,25 @@
            [(get ?row :ship-fitting/power) ?power]
            [(get ?row :ship-fitting/mass) ?mass]
            [(?requirements ?cost ?power ?mass) ?usage]
-           [(merge ?base ?facts ?usage) ?fitting]
-           [(assoc ?fitting :db/ident ?id :ship-fitting/description ?description :ship-fitting/heading ?heading
+           (or-join [?heading ?description ?page ?shared ?details]
+             (and [(contains? #{"Ship bays" "Drive upgrades"} ?heading)]
+                  [(com.shc.stars-without-numbers.chapters.shared/label-ident "fitting-description" ?heading) ?ref]
+                  [(hash-map :db/ident ?ref :ship-fitting/description ?description
+                             :ship-fitting/heading ?heading :section/page ?page) ?shared]
+                  [(hash-map :ship-fitting/common-description ?ref) ?details])
+             (and [(not (contains? #{"Ship bays" "Drive upgrades"} ?heading))]
+                  [(hash-map) ?shared]
+                  [(hash-map :ship-fitting/description ?description :ship-fitting/heading ?heading) ?details]))
+           [(merge ?base ?facts ?usage ?details) ?fitting]
+           [(assoc ?fitting :db/ident ?id
                    :section/page ?page) ?entry]]
          (:table/rows (ship-fittings-source db)) (ship-sections db) fitting-requirements
          #"(?:^|(?<=\.) )([A-Z][\w’ -]{2,32}): (.*?)(?=(?<=\.) [A-Z][\w’ -]{2,32}: |\z)"
-         #"Drive-(\d+) upgrade"))
-         :db/ident :swn.catalog/ship-fittings))
+         #"Drive-(\d+) upgrade")]
+    (resource #'ship-fitting-effects
+      {:db/ident :swn.catalog/ship-fittings
+       :collection/items (into #{} (map first) rows)
+       :catalog/descriptions (into #{} (keep (comp not-empty second)) rows)})))
 
 (defn ship-defense-effects
   {:query/book :stars-without-number :query/chapter :starships

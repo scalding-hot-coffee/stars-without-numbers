@@ -132,7 +132,9 @@ Adventurer. Only the chosen two contribute abilities.
 ### Linking printed rows to definitions
 
 - Keep the source table and its detailed profiles discoverable separately. A page 9 row contains only `:table/roll` and `:row/background`. The referenced profile owns its name, short summary and full description. Keep row-specific facts such as quick skill order on the applicable row. A name match across unrelated domains proves nothing.
-- A skill roll used to contain only `:skill/name "Pilot"` and `:table/action :training/pilot-0`. Add `:row/skill :skill/pilot` when the row identifies one skill. The action defines the starting level. Keep choices and upgrades open until the character is known.
+- A fixed skill roll names its skill, action and level separately. The printed Telepathy-0 becomes `{:row/skill :skill/telepathy :table/action :training/start-telepathy :skill/level 0}`. Page 236 converts a first-edition rating of 9 to level 5 on that same skill. Keep the context of the source rule. Ordinary advancement on page 57 still stops at 4.
+- Never derive a skill or training identity from a numeric level, number of points or printed dice expression. Keep the target stable and store quantities on the applicable grant or rule. A starting skill and a repeatable gain have different behavior. Distinguish them by role. Keep choices and upgrades open until the character is known.
+- Check both directions of a cross-chapter relationship. For example, the owner of a VI origin benefit and the owner of a character focus benefit each point to ability records with the same skill fields. When two columns contain the same category, use the same value type so a Datalog equality join actually matches.
 - For a stat table with a unique first column, use the shared `:reference [attribute domain]` option. Strip the incoming link when constructing the definition. Use `index-table` for a pure catalog or roll index. Test that every printed field is recoverable through its link. Register links in `resources/reference-attributes` and test real joins in a reopened edition.
 - Preserve quantity, units, selected technology and printed order on package entries. Use the catalog for damage, capacity and variant stats. Give numeric variant fields their own keys when printed columns contain mixed types such as "0/4". Check that a package can join directly on the numeric level.
 - Model choices as grants on the owner. Adventurer has one ability with a pick count and refs to the options. Only the selected options confer their abilities. Keep a printed total separate from the base value used with additive grants.
@@ -171,8 +173,8 @@ and that ordered descriptions reproduce every printed level.
   namespace as the attribute name, as in
   `{:technique/discipline :discipline/telekinesis}`,
   `{:mount/vehicle :vehicle/gravtank}` and
-  `{:slot/training :training/know-0}`. Keep the role when it matters,
-  as in `{:focus/bonus-skill :skill/pilot}`. A package entry uses
+  `{:slot/training :training/start-know :skill/level 0}`. Keep the role when it matters,
+  as in `{:armor/improvement-skill :skill/fix}`. A package entry uses
   `:item/definition` because it can point to one of four catalogs.
 - Avoid `-ref` suffixes and `/ref` attributes in game data. Register the
   relationship in `resources/reference-attributes` and test a join through
@@ -187,7 +189,7 @@ and that ordered descriptions reproduce every printed level.
 - Before modeling a table, inventory its distinct outcomes and check them against the printed rules. Separate descriptive text from actions. Preserve the printed label, source and every roll, including repeated outcomes. Flag ambiguous labels for review.
 - Give each distinct option a stable, namespaced `:db/ident`. Share a definition when the meaning and constraints agree. Identical wording across books can have different effects. Store behavior, parameters and eligible choices on the definition. Reference existing skills, groups and rules instead of copying them onto rows.
 - Keep character state out of extraction. Resolve choices, limits and repeat effects when applying the action. Keep joins visible in Datalog.
-- Keep `:table/result` textual. Put a keyword in `:table/action` and define the corresponding `:db/ident` once in a discoverable `:resource/entity :action` collection. Use the existing name field when a row already has one. A group of grants can have ordered references, such as `:background/quick-actions`. Use an ordered vector of maps such as `[{:slot/training :training/work-0}]` so the transaction retains both position and a real ref.
+- Keep `:table/result` textual. Put a keyword in `:table/action` and define the corresponding `:db/ident` once in a discoverable `:resource/entity :action` collection. Use the existing name field when a row already has one. A group of grants can have ordered references, such as `:background/quick-actions`. Use an ordered vector of maps such as `[{:slot/training :training/start-work :skill/level 0}]` so the transaction retains both position and a real ref.
 - Use `label-ident` only where normalization is unique within a domain. Check for collisions, missing definitions, lost printed text, changed roll coverage and unknown choices. Only normalize labels with verified mechanics. Leave unrelated prose alone.
 
 ### SWN examples
@@ -195,7 +197,7 @@ and that ordered descriptions reproduce every printed level.
 The Free Edition has 280 Growth and Learning rows with 24 distinct outcomes. A row can reference this definition from `training-actions`.
 
 ```clojure
-{:db/ident :training/mental-2
+{:db/ident :training/increase-mental
  :action/name "+2 Mental"
  :action/type :action/increase-attribute
  :action/points 2
@@ -523,3 +525,12 @@ a cross-chapter exception against the same rule after reopening the DB.
   alone, the published graph must resolve the links, and every query
   must return equal EDN with derived data present. Also reopen a copy
   of an older edition to catch incompatible attribute types.
+
+- Check a second rendering path through the section index. Test the page
+  and order of the definitions behind a catalog link. A shared section title
+  can continue on a new page. Keep parent prose on its owner and attach only
+  the specific clause to a grant when one paragraph grants several effects.
+- Follow shared rules to their source. Equipment and ship mods use a single
+  Maintenance score but have different failure and recovery terms. Armor
+  and Armor Class affect different stages of an attack, even when the book
+  uses the same skill to calculate a bonus.

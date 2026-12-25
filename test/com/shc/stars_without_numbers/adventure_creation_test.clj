@@ -23,13 +23,21 @@
         (testing "The reading order points to all ten rules and all fifteen top-level tables"
           (is (= 10 (count by-id) (count (keep :section/rule sections))))
           (is (= (set (keys by-id)) (set (keep :section/rule sections))))
-          (is (= 15 (count tables) (count (keep :section/table sections))))
+          (is (= 15 (count tables)))
+          (is (= [186 187 188 189 190]
+                 (sort (for [s sections :when (= (:db/ident seed-table) (:section/table s))]
+                         (:section/page s)))))
+          (is (= {186 25 187 21 188 17 189 19 190 18}
+                 (frequencies (map :section/page (:table/rows seed-table)))))
           (is (= (set (map :db/ident tables)) (set (keep :section/table sections))))
           (is (not-any? #(re-find #"Reward Type Amount|d20 The Restraint|^1\. An Enemy" %)
                         (concat (mapcat :section/paragraphs sections) (map :rule/description rules))))
           (is (every? #(= #{:table/roll :table/result} (set (keys %)))
                       (mapcat :table/rows (filter #(= "d20" (:table/die %)) tables)))))
         (testing "Session text crosses page 178's credit table and spending reuses loot"
+          (is (= [3 #{1 2}]
+                 ((juxt :experience/basic-per-member :experience/slower-awards)
+                  (by-id :swn.rule/experience-award))))
           (is (str/includes? (:rule/description (by-id :swn.rule/session-award)) "worthy of their skills."))
           (is (= #{[:swn.rule/session-award 3] [:swn.rule/mission-award 3] [:swn.rule/personal-goal 3]}
                  (d/q '[:find ?method ?points

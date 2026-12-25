@@ -56,7 +56,8 @@
   "Keep the printed headings and the outcome of each row. Its target owns the stat block."
   [table ref]
   (let [rows (:table/rows table)
-        fields [ref :table/roll :table/action :table/result]
+        fields (cond-> [ref :table/roll :table/action :table/result]
+                 (= ref :row/skill) (conj :skill/level))
         index (into #{} (map #(select-keys % fields)) rows)]
     (when-not (and (= (count rows) (count index))
                    (every? #(or (ref %) (:table/action %)) index))

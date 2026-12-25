@@ -13,25 +13,25 @@
   #{:ability/action :ability/advancement-rule :ability/class :ability/combat-action
     :ability/creation-rule :ability/cyberware :ability/eligible-skills :ability/equipment-mod
     :ability/focus :ability/partial-classes :ability/requires-ability :ability/technique
-    :action/attribute :action/attribute-group :action/exchange-for :action/rule :action/skills
-    :adaptation/disciplines :advancement/modifier-per-die :advancement/psychic-classes
-    :advancement/ratings :advancement/rule :advancement/save-rule :ambush/attacker-attribute
-    :ambush/attacker-skill :ambush/defender-attribute :ambush/defender-skill
-    :ambush/surprised-actions :ammo/item :ammunition/weapon :apportation/accompany-with
-    :apportation/extra-action :apportation/hit-bonus-skill
+    :ac/bonus-skill :action/attribute :action/attribute-group :action/exchange-for :action/rule
+    :action/skills :adaptation/disciplines :advancement/modifier-per-die
+    :advancement/psychic-classes :advancement/ratings :advancement/rule :advancement/save-rule
+    :ambush/attacker-attribute :ambush/attacker-skill :ambush/defender-attribute
+    :ambush/defender-skill :ambush/surprised-actions :ammo/item :ammunition/weapon
+    :apportation/accompany-with :apportation/extra-action :apportation/hit-bonus-skill
     :apportation/resisting-target-hit-skill :apportation/save-penalty-skill :armor/attribute
-    :armor/bonus-skill :armor/category :armor/inherits :armor/power-cell :armor/rule
-    :armor/vacc-suit :armory/attack-skill :armory/modifiers :artifact/action
-    :artifact/base-armor :artifact/base-weapon :artifact/melee-weapon :artifact/save
-    :artifact/skill :artifact/skills :asset/action :asset/base-exception :asset/base-rule
-    :asset/quality :asset/requires-tag :asset/rule :asset/table :attack/action :attack/asset
-    :attack/bonus-skill :attack/during :attack/modifiers :attack/options :attack/requires
-    :attack/rule :attribute-group/attributes :attribute/target :background/free-action
-    :base/action :bay/ship :blast/save :blast/shape-skill :bundle/example-cell :burst/rule
-    :check/attribute :check/attributes :check/difficulties :check/rule :check/skill
-    :class/abilities :class/hp-modifier :cloak/attribute :cloak/opposed-skill
-    :club-up/pistol-weapon :club-up/rifle-weapon :combat-action/abilities :combat-action/cost
-    :combat-action/summary-action :combat-action/timing :command/gain-skill
+    :armor/bonus-skill :armor/category :armor/improvement-skill :armor/inherits
+    :armor/power-cell :armor/rule :armor/vacc-suit :armory/attack-skill :armory/modifiers
+    :artifact/action :artifact/base-armor :artifact/base-weapon :artifact/melee-weapon
+    :artifact/save :artifact/skill :artifact/skills :asset/action :asset/base-exception
+    :asset/base-rule :asset/quality :asset/requires-tag :asset/rule :asset/table :attack/action
+    :attack/asset :attack/bonus-skill :attack/during :attack/modifiers :attack/options
+    :attack/requires :attack/rule :attribute-group/attributes :attribute/target
+    :background/free-action :base/action :bay/ship :blast/save :blast/shape-skill
+    :bundle/example-cell :burst/rule :check/attribute :check/attributes :check/difficulties
+    :check/rule :check/skill :class/abilities :class/hp-modifier :cloak/attribute
+    :cloak/opposed-skill :club-up/pistol-weapon :club-up/rifle-weapon :combat-action/abilities
+    :combat-action/cost :combat-action/summary-action :combat-action/timing :command/gain-skill
     :command/next-turn-penalty-skill :command/round :command/rule :construction/defenses
     :construction/fittings :construction/hulls :construction/maintenance :construction/weapons
     :conversion/effort-rule :conversion/focus-rule :conversion/luck-save
@@ -41,20 +41,19 @@
     :cyberware/abilities :cyberware/rule :damage/default-bonus-skills :damage/skill
     :detection/modifiers :disarm/action :disarm/attributes :discipline/core :discipline/rule
     :discipline/skill :dislocation/locations :drill/mishaps :drill/modifiers :drill/transit
-    :drone/action :drone/additional-links-skill :drone/alert-requires :drone/attribute
-    :drone/best-skill-from :drone/charge :drone/combat-rule :drone/command-action
-    :drone/control-link :drone/integral-fitting :drone/piloting :drone/power-cell
-    :drone/repair-rule :drone/spot-attribute :drone/spot-skill :dual-wield/skills
-    :encumbrance/attribute :encumbrance/move :encumbrance/rule :energy/recharge-cell
-    :energy/rule :equipment/action :equipment/common-description :equipment/packing-rule
-    :equipment/power-cell :equipment/variant-of :execution/attribute :execution/rule
-    :execution/save :execution/skill :expand/free-attack :experience/thresholds
-    :expert-system/fix-skill :expert-system/table :faction-action/base-rule
-    :faction-action/purchase-rule :faction-action/special-cases :faction-action/turn
-    :faction-action/use-rule :faction-tag/goal :faction/government :faction/tag :falling/cell
-    :falling/rule :feed/compatible-cell :feed/connect-action :first-aid/skill
-    :fist-weapon/incompatible-focus :fist-weapon/options :fist-weapon/skill :fitting/rule
-    :focus-choice/focus :focus-choice/skill :focus/abilities :focus/bonus-skill
+    :drone/additional-links-skill :drone/alert-requires :drone/attribute :drone/best-skill-from
+    :drone/charge :drone/combat-rule :drone/command-action :drone/control-link
+    :drone/integral-fitting :drone/piloting :drone/power-cell :drone/repair-rule
+    :drone/spot-attribute :drone/spot-skill :dual-wield/skills :encumbrance/attribute
+    :encumbrance/move :encumbrance/rule :energy/recharge-cell :energy/rule :equipment/action
+    :equipment/common-description :equipment/packing-rule :equipment/power-cell
+    :equipment/variant-of :execution/attribute :execution/rule :execution/save :execution/skill
+    :expand/free-attack :experience/thresholds :expert-system/fix-skill :expert-system/table
+    :faction-action/base-rule :faction-action/purchase-rule :faction-action/special-cases
+    :faction-action/turn :faction-action/use-rule :faction-tag/goal :faction/government
+    :faction/tag :falling/cell :falling/rule :feed/compatible-cell :feed/connect-action
+    :first-aid/skill :fist-weapon/incompatible-focus :fist-weapon/options :fist-weapon/skill
+    :fitting/rule :focus-choice/focus :focus-choice/skill :focus/abilities
     :focus/excluded-classes :focus/origin-rule :focus/required-classes
     :follower/hit-bonus-skill :follower/morale-skill :goal/action :goal/forbidden-action
     :goal/options :goal/quality :grenade/rule :grenade/save :grenade/skills
@@ -64,16 +63,17 @@
     :hacking/rushed-action :hacking/shunt-item :hacking/terminal-action :hazard/attribute
     :hazard/equipment :hazard/save :hazard/skill :healing/add-skill :heavy/energy-cell
     :heavy/rule :hold/release-action :holding/asset :holding/faction :homeworld/inherits
-    :hull/demo-charge-exception :hull/rule :hull/speed-check-skill :implant/built-in-equipment
-    :implant/condition-rules :implant/toggle-action :improvement/rule :initiative/attribute
-    :initiative/exception-focus :injury/rule :installation/component :item/definition
-    :leap/action :legality/report :legality/skills :maintenance/attributes
-    :maintenance/modifiers :maintenance/skill :maintenance/toolbox :medical/patch
-    :medical/skill :mishap/disabled-drive-outcome :mishap/recheck :miss/excluded-skill
-    :miss/skill :mod/abilities :mod/action :mod/installation :mod/limits :mod/maintenance
-    :mod/skill :mod/workshop-fitting :morale/rule :mount/nose-skill-with-approval
-    :mount/requires :mount/skill :mount/vehicle :movement/possible-check :movement/withdrawal
-    :npc/save-rule :optimization/attributes :origin/required-classes :packing/open-action
+    :hull/common-description :hull/demo-charge-exception :hull/rule :hull/speed-check-skill
+    :implant/built-in-equipment :implant/condition-rules :implant/toggle-action
+    :improvement/rule :initiative/attribute :initiative/exception-focus :injury/rule
+    :installation/component :item/definition :leap/action :legality/report :legality/skills
+    :maintenance/attributes :maintenance/score-rule :maintenance/skill :maintenance/toolbox
+    :medical/patch :medical/skill :mishap/disabled-drive-outcome :mishap/recheck
+    :miss/excluded-skill :miss/skill :mod/abilities :mod/action :mod/installation :mod/limits
+    :mod/maintenance :mod/skill :mod/workshop-fitting :morale/rule
+    :mount/nose-skill-with-approval :mount/requires :mount/skill :mount/vehicle
+    :movement/possible-check :movement/withdrawal :npc/armor-category :npc/save-rule
+    :optimization/attributes :origin/required-classes :packing/open-action
     :packing/ready-action :person/default-deal-outcome :person/hook :person/initial-manner
     :person/motivation :person/power :person/want :place/civilized-ongoings :place/hazard
     :place/reward :place/wilderness-ongoings :poison/base-rule :poison/revival-rule
@@ -90,35 +90,37 @@
     :row/hacking-action :row/hull :row/lens :row/mishap :row/npc :row/onset :row/poison-effect
     :row/rule :row/ship-defense :row/ship-fitting :row/ship-weapon :row/skill :row/table
     :row/vehicle :row/weapon :row/world-tag :row/world-type :save/against
-    :save/best-modifier-from :save/default :scanning/upgrade :section/action
-    :section/alien-origin :section/catalog :section/combat-action :section/focus :section/lens
-    :section/rule :section/sequence :section/table :section/world-tag :sector/placement-rule
-    :seize/grants :sensor/add-skill :sensor/attribute :sensor/skill :service/vehicle
-    :shield/rule :ship-action/timing :ship-attack/best-attribute
-    :ship-attack/fighter-alternative :ship-attack/luck :ship-attack/qualities :ship-attack/rule
-    :ship-attack/skill :ship-round/attributes :ship-weapon/rule :ship/hull :ship/maintenance
-    :shock/bonus-skill :shock/rule :shock/skill :shove/gm-alternative :shove/hit-skill
-    :shove/opposed-skills :slip/driver-attribute :slip/driver-difficulty-skill
-    :slip/driver-skill :slot/focus-choice :slot/training :slug/rule :sniper/rule
-    :spending/base-rule :stabilize/action :stabilize/automatic :stabilize/best-modifier-from
-    :stabilize/equipment :stabilize/last-chance-save :stabilize/skill :stim/attack-rule
-    :stim/effort-rule :stim/morale-rule :stim/rule :stim/shoot-attribute :stim/shoot-skill
-    :stim/skill :stim/unwilling-save :stowed/retrieval :stowed/retrieve-action
+    :save/best-modifier-from :save/default :scanning/upgrade :score/attribute :section/action
+    :section/alien-origin :section/background :section/catalog :section/class
+    :section/combat-action :section/discipline :section/focus :section/lens :section/rule
+    :section/sequence :section/table :section/technique :section/world-tag
+    :sector/faction-creation-rule :sector/placement-rule :seize/grants :sensor/add-skill
+    :sensor/attribute :sensor/skill :service/vehicle :shield/rule :ship-action/timing
+    :ship-attack/best-attribute :ship-attack/fighter-alternative :ship-attack/luck
+    :ship-attack/qualities :ship-attack/rule :ship-attack/skill
+    :ship-fitting/common-description :ship-round/attributes :ship-round/limited-abilities
+    :ship-weapon/rule :ship/hull :ship/maintenance :shock/bonus-skill :shock/rule :shock/skill
+    :shove/gm-alternative :shove/hit-skill :shove/opposed-skills :slip/driver-attribute
+    :slip/driver-difficulty-skill :slip/driver-skill :slot/focus-choice :slot/training
+    :slug/rule :sniper/rule :spending/base-rule :stabilize/action :stabilize/automatic
+    :stabilize/best-modifier-from :stabilize/equipment :stabilize/last-chance-save
+    :stabilize/skill :stim/attack-rule :stim/effort-rule :stim/morale-rule :stim/rule
+    :stim/shoot-attribute :stim/shoot-skill :stim/skill :stim/unwilling-save :stowed/retrieval
     :strain/maximum-attribute :strain/rule :suit-ripper/target :suppression/rule
     :suppression/save :surge/save-penalty-skill :suspension/release
     :suspension/release-with-save :table/action :table/class :technique/action
     :technique/augments :technique/discipline :technique/required-skill-options
     :technique/requires :technique/save :thermokinesis/lift-limit :thrown/incompatible-focus
-    :torching/action :torching/consequences :torching/feral-attribute :toxin/save
-    :trade/bargainer :trade/opponent :trade/skill :training/advancement-rule
+    :torching/action :torching/consequences :torching/feral-attribute :torching/table
+    :toxin/save :trade/bargainer :trade/opponent :trade/skill :training/advancement-rule
     :training/excluded-picks :travel/opposing-attribute :travel/opposing-skill
     :travel/wanted-check-attribute :travel/wanted-check-skill :turn/actions-catalog :turn/goals
-    :unarmed/add-damage-skill :unarmed/rule :vacuum/rounds-modifier :vehicle/chase-skill
-    :vehicle/combat-rule :vehicle/demolition-charge :vehicle/destruction-save
-    :vehicle/power-cell :vi/excluded-classes :vi/fix-skill :vi/program-skill
-    :vi/repeat-zero-save :weapon/attributes :weapon/family :weapon/integral-projector
-    :weapon/skill :world-type/shared-description :world-type/technology :world/points-table
-    :world/table :world/tag-rule :world/tag-table})
+    :unarmed/rule :vacuum/rounds-modifier :vehicle/chase-skill :vehicle/combat-rule
+    :vehicle/demolition-charge :vehicle/destruction-save :vehicle/power-cell
+    :vi/excluded-classes :vi/fix-skill :vi/graft-attribute :vi/power-cell :vi/program-skill
+    :vi/repair-parts :vi/repeat-zero-save :weapon/attributes :weapon/family
+    :weapon/integral-projector :weapon/skill :world-type/shared-description
+    :world-type/technology :world/points-table :world/table :world/tag-rule :world/tag-table})
 
 (defn prepare [records]
   (let [names (map :resource/query records)]

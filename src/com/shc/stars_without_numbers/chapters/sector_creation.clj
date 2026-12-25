@@ -431,7 +431,8 @@
            :where
            [(get ?base :rule/description) ?text]
            [(clojure.string/includes? ?text "Two or three Factions")]
-           [(assoc ?base :sector/factions-optional? true :sector/suggested-starting-factions #{2 3}) ?rule]]
+           [(assoc ?base :sector/faction-creation-rule :swn.rule/faction-creation
+                   :sector/factions-optional? true :sector/suggested-starting-factions #{2 3}) ?rule]]
          (sector-rule db 131 "Choose Factions and Relations" :swn.rule/sector-factions))))
 
 (defn other-world-rules
@@ -474,12 +475,15 @@
    131 [:swn.rule/trade-routes :swn.rule/important-world :swn.rule/sector-factions]
    132 [:swn.rule/world-tag :swn.table/world-tags]
    160 [0 :swn.catalog/atmospheres :swn.table/atmosphere]
+   161 [:swn.catalog/atmospheres]
    162 [0 :swn.catalog/climates :swn.table/temperature]
-   163 [1]
+   163 [:swn.catalog/climates 1]
    164 [0 :swn.catalog/biospheres :swn.table/biosphere]
+   165 [:swn.catalog/biospheres]
    166 [0 :swn.catalog/population-sizes :swn.table/population]
-   167 [1]
+   167 [:swn.catalog/population-sizes 1]
    168 [0 :swn.catalog/planetary-tech-levels :swn.table/tech-level]
+   169 [:swn.catalog/planetary-tech-levels]
    170 [0 :swn.rule/other-worlds :swn.rule/points-of-interest :swn.table/origin-of-the-world
         :swn.table/current-relationship :swn.table/contact-point]
    171 [:swn.table/system-points-of-interest]})

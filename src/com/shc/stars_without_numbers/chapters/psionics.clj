@@ -812,7 +812,8 @@
 
 (defn psionic-abilities
   "Independent grants at their printed skill levels. A cost applies once to
-   the ability carrying it. Choices share their parent's targeting limits."
+   the ability carrying it. Read shared wording from the technique or its
+   level. Only clauses that stand on their own carry descriptions."
   {:query/book :stars-without-number :query/chapter :psionics
    :query/pages [32 43] :query/kind :entities
    :resource/kind :collection :resource/entity :ability
@@ -820,7 +821,7 @@
   [db]
   (let [items
         (d/q '[:find (distinct ?entry) .
-               :in [?row ...] ?profiles ?refinement ?manipulation ?armory ?stutterjump ?rename
+               :in [?row ...] ?profiles ?refinement ?armory ?stutterjump ?rename
                :where
                [(get ?row :section/page) ?page]
                (or-join [?row ?profiles ?id ?level ?text ?facts]
@@ -853,17 +854,16 @@
                  (and [(= ?id :technique/psychic-refinement)]
                       [(contains? ?facts :psychic/effort-bonus)]
                       [(vector (assoc ?facts :ability/type :ability/effort
-                                      :ability/description ?text :ability/cumulative? true)) ?grants])
+                                      :ability/cumulative? true)) ?grants])
                  (and [(= ?id :technique/psychic-refinement)]
                       [(contains? ?facts :torching/replaces-roll?)]
-                      [(vector (assoc ?facts :ability/type :ability/torching :ability/description ?text)) ?grants])
+                      [(vector (assoc ?facts :ability/type :ability/torching)) ?grants])
 
                  (and [(= ?id :technique/telekinetic-manipulation)]
                       [(zero? ?level)]
-                      [(vector (assoc ?facts :ability/type :ability/hands :ability/description ?text)) ?grants])
+                      [(vector (assoc ?facts :ability/type :ability/hands)) ?grants])
                  (and [(= ?id :technique/telekinetic-manipulation)]
                       [(get ?facts :telekinesis/lift-kg) ?kg]
-                      [(clojure.string/split ?text ?manipulation) [?first ?second]]
                       [(hash-map :ability/type :ability/lift :telekinesis/lift-kg ?kg) ?lift]
                       [(dissoc ?facts :telekinesis/lift-kg) ?other]
                       (or-join [?level ?lift ?other ?a ?b]
@@ -873,8 +873,7 @@
                              [(assoc ?other :ability/type :ability/breach :technique/action :action/main) ?b])
                         (and [(= ?level 3)] [(identity ?lift) ?a]
                              [(assoc ?other :ability/type :ability/objects) ?b]))
-                      [(vector (assoc ?a :ability/description ?first)
-                               (assoc ?b :ability/description ?second)) ?grants])
+                      [(vector ?a ?b) ?grants])
 
                  (and [(= ?id :technique/teratic-overload)]
                       [(select-keys ?facts [:effort/commitment :damage/per-skill-level
@@ -885,7 +884,7 @@
                       [(hash-set (assoc ?ordinary :overload/covert? false) ?covert) ?options]
                       [(dissoc ?facts :effort/commitment :damage/per-skill-level :damage/failed-save-multiplier
                                :overload/covert-commitment :overload/covert-hp-damage) ?shared]
-                      [(vector (assoc ?shared :ability/type :ability/damage :ability/description ?text
+                      [(vector (assoc ?shared :ability/type :ability/damage
                                       :ability/option-picks 1 :ability/options ?options)) ?grants])
 
                  (and [(= ?id :technique/telekinetic-armory)]
@@ -1054,10 +1053,10 @@
                  (and [(= ?id :technique/telepathic-contact)]
                       [(get [:ability/emotions :ability/language :ability/read-thoughts
                              :ability/single-question :ability/topic-memory] ?level) ?kind]
-                      [(vector (assoc ?facts :ability/type ?kind :ability/description ?text)) ?grants])
+                      [(vector (assoc ?facts :ability/type ?kind)) ?grants])
                  (and [(= ?id :technique/psychic-succor)]
                       [(get {0 :ability/stabilization} ?level :ability/healing) ?kind]
-                      [(vector (assoc ?facts :ability/type ?kind :ability/description ?text)) ?grants])
+                      [(vector (assoc ?facts :ability/type ?kind)) ?grants])
                  (and [(get {:technique/oracle :ability/foresight
                              :technique/personal-apportation :ability/range
                              :technique/accelerated-succor :ability/healing
@@ -1111,7 +1110,7 @@
                              :technique/thermokinesis :ability/temperature
                              :technique/tissue-integrity-field :ability/area-healing
                              :technique/transmit-thought :ability/communication} ?id) ?kind]
-                      [(vector (assoc ?facts :ability/type ?kind :ability/description ?text)) ?grants]))
+                      [(vector (assoc ?facts :ability/type ?kind)) ?grants]))
                [(count ?grants) ?n]
                [(range ?n) [?i ...]]
                [(inc ?i) ?order]
@@ -1124,7 +1123,7 @@
              (concat (:collection/items (core-technique-levels db))
                      (:collection/items (technique-effects db)))
              (into {} (map (juxt :db/ident identity)) (:collection/items (techniques db)))
-             #" (?=They gain a|Their saving throw)" #" (?=and can lift|and smash|and can affect|and can smash)"
+             #" (?=They gain a|Their saving throw)"
              #"\n\n" #" (?=While Stutterjump is active)" set/rename-keys)]
     (when-not (and (= 93 (count (set (map (juxt :ability/technique :ability/level) items))))
                    (= (count items) (count (set (map :db/ident items)))))
@@ -1134,7 +1133,7 @@
 (defn torching-table
   "One result for every face, including the two printed ranges."
   {:query/book :stars-without-number :query/chapter :psionics
-   :query/pages [31 31] :query/kind :table
+   :query/pages [31 31] :query/kind :table :db/ident :swn.table/torching
    :resource/kind :table :table/kind :dice}
   [db]
   (resource #'torching-table
@@ -1156,7 +1155,8 @@
    :query/pages [31 31] :query/kind :entities
    :resource/kind :collection :resource/entity :action :resource/name "Torching Result"}
   [db]
-  (let [rows (:table/rows (torching-table db))
+  (let [table (torching-table db)
+        rows (:table/rows table)
         actions
         (d/q '[:find (distinct ?action) .
                :in [?row ...] ?loss ?choice
@@ -1183,6 +1183,17 @@
     (resource #'torching-actions
               {:collection/items actions
                :torching/rule {:db/ident :swn.rule/torching
+                               :rule/name "Torching" :section/page 31
+                               :rule/description
+                               (d/q '[:find ?description .
+                                      :in $ ?pattern ?clean
+                                      :where
+                                      [_ :PDFTextStripper/getText ?text]
+                                      [(re-find ?pattern ?text) [_ ?body]]
+                                      [(?clean ?body) ?description]]
+                                    db #"(?ms)^Torching\n(.*?)^Attitudes Toward Psychics$"
+                                    #(prose (str/replace % #"(?m)^d6 Torching Result\n(?:\d.+\n)+" "")))
+                               :torching/table (:db/ident table)
                                :torching/permanent? true :torching/below 3
                                :torching/feral-attribute :attribute/wisdom
                                :torching/other-outcome :torching/dead-or-nonviable}})))
@@ -1194,34 +1205,58 @@
    :resource/kind :sections :resource/entity :section
    :resource/name "Psionics"}
   [db]
-  (resource #'psionics-rules :sections/items
-    (d/q '[:find (distinct ?entry) .
-           :in [?section ...] ?heading
-           :where
-           [(get ?section :section/title) ?title]
-           (or-join [?section ?title ?heading ?entry]
-             (and [(re-matches ?heading ?title)]
-                  [(com.shc.stars-without-numbers.chapters.shared/label-ident "swn.rule" ?title) ?rule]
-                  [(select-keys ?section [:section/page :section/index]) ?position]
-                  [(assoc ?position :section/rule ?rule) ?entry])
-             (and [(not (re-matches ?heading ?title))]
-                  [(identity ?section) ?entry]))]
-         (d/q section-query db
-              [[29 0 #"(?ms)^(PSIONICS)\n(.*?)^Psychic Characters and Training$"]
-               [29 1 #"(?ms)^(Psychic Characters and Training)\n(.*?)^Psionic Skills$"]
-               [30 0 #"(?ms)^(Psionic Skills)\n(.*?)^Psionic Powers and Techniques$"]
-               [30 1 #"(?ms)^(Psionic Powers and Techniques)\n(.*?)^Psionics •31"]
-               [31 0 #"(?ms)^(Effort and Psychic Abilities)\n(.*?)^Torching$"]
-               [31 1 #"(?ms)^(Torching)\n(.*?)^Attitudes Toward Psychics$"]
-               [31 2 #"(?ms)^(Attitudes Toward Psychics)\n(.*?)^32•"]
-               [32 0 #"(?ms)^(System Strain)\n(Many curative.*?)^Core Technique-"]
-               [33 0 #"(?ms)^(Biopsionics and Hospitals)\n(.*?)^Biopsionics •33"]
-               [36 0 #"(?ms)^(Bending the Future)\n(.*?)^Core Technique-"]
-               [39 0 #"(?ms)^(Bot Scrapping)\n(.*?)^Telekinesis •39"]
-               [40 0 #"(?ms)^(Using and Detecting Telepathy)\n(.*?)^Core Technique-"]
-               [41 0 #"(?ms)^(Telepathic Control)\n(.*?)^Telepathy •41"]]
-              #(paragraphs (str/replace % #"(?m)^(?:30• Psionics\n|d6 Torching Result\n(?:\d.+\n)+)" "")))
-         discipline-heading)))
+  (let [sections
+        (d/q section-query db
+             [[29 0 #"(?ms)^(PSIONICS)\n(.*?)^Psychic Characters and Training$"]
+              [29 1 #"(?ms)^(Psychic Characters and Training)\n(.*?)^Psionic Skills$"]
+              [30 0 #"(?ms)^(Psionic Skills)\n(.*?)^Psionic Powers and Techniques$"]
+              [30 1 #"(?ms)^(Psionic Powers and Techniques)\n(.*?)^Psionics •31"]
+              [31 0 #"(?ms)^(Effort and Psychic Abilities)\n(.*?)^Torching$"]
+              [31 3 #"(?ms)^(Attitudes Toward Psychics)\n(.*?)^32•"]
+              ;; These sidebars follow the techniques on their printed pages.
+              [33 0 #"(?ms)^(Biopsionics and Hospitals)\n(.*?)^Biopsionics •33"]
+              [39 0 #"(?ms)^(Bot Scrapping)\n(.*?)^Telekinesis •39"]
+              [41 0 #"(?ms)^(Telepathic Control)\n(.*?)^Telepathy •41"]]
+             #(paragraphs (str/replace % #"(?m)^30• Psionics\n" "")))
+        ;; Collect headings in source order. Each discipline starts with its
+        ;; own heading, an optional rules sidebar and its core technique.
+        headings
+        (d/q '[:find ?page ?index ?entry
+               :in $ ?section ?odd-header ?pages ?titles ?rule ?identify
+               :where
+               [_ :PDFTextStripper/getText ?text]
+               [(re-find ?section ?text) [_ ?chapter]]
+               [(clojure.string/replace ?chapter ?odd-header "$2• $1") ?normalized]
+               [(re-seq ?pages ?normalized) [[_ ?number ?discipline ?body]]]
+               [(parse-long ?number) ?page]
+               [(re-seq ?titles ?body) ?names]
+               [(map-indexed vector ?names) [[?index [_ ?title]]]]
+               (or-join [?discipline ?title ?identify ?rule ?entry]
+                 (and [(= ?discipline ?title)]
+                      [(?identify "discipline" ?title) ?id]
+                      [(hash-map :section/discipline ?id) ?entry])
+                 (and [(re-matches ?rule ?title)]
+                      [(?identify "swn.rule" ?title) ?id]
+                      [(hash-map :section/rule ?id) ?entry])
+                 (and [(not= ?discipline ?title)]
+                      [(not (re-matches ?rule ?title))]
+                      [(?identify "technique" ?title) ?id]
+                      [(hash-map :section/technique ?id) ?entry]))]
+             db #"(?ms)^(32• Biopsionics\n.*?)^SYSTEMS$"
+             #"(?m)^(\w+) •(\d+)\h*$"
+             #"(?ms)^(\d+)• (\w+)\n(.*?)(?=^\d+•|\z)"
+             #"(?m)^(?=Core Technique- |[^\n]+ Level-[1-4]|\w+$|System Strain$|Bending the Future$|Using and Detecting Telepathy$)(?:Core Technique- )?([^\n]+?)(?: Level-[1-4])?\h*$"
+             discipline-heading label-ident)]
+    (resource #'psionics-rules :sections/items
+      (set (for [page (range 29 44)
+                 :let [links (map last (sort-by second (filter #(= page (first %)) headings)))
+                       text (sort-by :section/index (filter #(= page (:section/page %)) sections))]
+                 [i item] (map-indexed vector
+                             (if (= page 31)
+                               [(first text) {:section/rule :swn.rule/torching}
+                                {:section/table :swn.table/torching} (last text)]
+                               (concat links text)))]
+             (assoc item :section/page page :section/index i))))))
 
 (defn psionic-training-rules
   "Core access, additional purchases and retraining on printed page 30."

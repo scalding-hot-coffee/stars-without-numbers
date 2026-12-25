@@ -394,9 +394,33 @@ Worker's Connect, Exert and Work in printed order.
          [?bg :background/quick-actions ?slot]
          [?slot :schema/index ?i]
          [?slot :slot/training ?grant]
-         [?grant :action/level ?level]
+         [?slot :skill/level ?level]
          [?grant :action/skills ?skill]
          [?skill :skill/name ?name]] game))
+```
+
+Read the rank from the grant. A fixed starting skill uses an action such
+as `:training/start-telepathy`. The psychic table row or quick slot holds
+`:skill/level`. Background profiles store the free rank in
+`:background/free-level`. The free and quick labels retain their printed
+numbers. A repeatable gain such as `:training/work` still uses the receipt
+rules. An upgrade stores the required and resulting levels on the action.
+
+The regular skill ceiling is `:advancement/skill-maximum` on the advancement
+rule. Conversion examples are separate. Join the starting and converted
+ranks by skill identity in a published database.
+
+```clojure
+(d/q '[:find ?id ?start ?old ?converted
+       :where
+       [?row :row/skill ?skill]
+       [?row :skill/level ?start]
+       [?skill :db/ident ?id]
+       [?example :conversion/skill ?skill]
+       [?example :conversion/old-rating ?old]
+       [?example :skill/level ?converted]] game)
+;; => #{[:skill/telepathy 0 9 5] [:skill/metapsionics 0 7 3]
+;;      [:skill/biopsionics 0 2 1]}
 ```
 
 Named bonus and psychic rows link directly to a skill via `:row/skill`.
@@ -656,7 +680,9 @@ pages 88–89. A rule link alone does not tell you how much strain to add.
 levels and effects. `core-technique-levels` and `technique-effects` are
 intermediate queries. Call them directly for inspection. Join on `:ability/technique` and filter by `:ability/level`. Level
 matters when an ability increases an earlier bonus. Keep `:ability/options`
-and `:ability/requires-ability` attached to their parent effect.
+and `:ability/requires-ability` attached to their parent effect. Read
+`:ability/description` for a distinct clause when present. Otherwise use
+the owning technique description or the corresponding core level text.
 
 `cyberware-abilities` and `equipment-mod-abilities` separate per-use costs
 and item-specific bonuses from the owner. For example, look up the reroll
@@ -828,7 +854,7 @@ is an ident. In Datalevin, join through that same field to the entity.
 | --- | --- |
 | `:technique/discipline` | The discipline teaching the technique |
 | `:armor/category` | The armor category and its rules |
-| `:focus/bonus-skill` | The skill granted by the focus |
+| `:ability/eligible-skills` | Skill options for a bonus grant, including VI origins |
 | `:slot/training` | One ordered quick training action |
 | `:slot/focus-choice` | One ordered focus selection |
 | `:table/class` | The character class using this table |

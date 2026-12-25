@@ -58,8 +58,8 @@
         defaults {:db/cardinality :db.cardinality/one}
         current (d/schema target)
         db (d/db target)
-        ;; Only derived data may change representation. A populated scalar
-        ;; field must be emptied before Datalevin can install a ref.
+        ;; Only derived data may change representation. A populated field
+        ;; must be emptied before Datalevin can change its type.
         upgrades (into #{}
                        (for [[k spec] attrs
                              :let [old (merge defaults (current k))]
@@ -70,6 +70,10 @@
                                                           (= :db.type/string (:db/valueType old))))
                                                  (= :db.type/ref (:db/valueType spec))
                                                  (= (:db/cardinality old) (:db/cardinality (merge defaults spec))))
+                                            (and (= k :asset/category)
+                                                 (= :db.type/string (:db/valueType old))
+                                                 (= :db.cardinality/one (:db/cardinality old))
+                                                 (= {:db/valueType :db.type/keyword} spec))
                                             (and (= k :class/abilities)
                                                  (= :db.type/ref (:db/valueType old))
                                                  (= :db.cardinality/one (:db/cardinality old))
