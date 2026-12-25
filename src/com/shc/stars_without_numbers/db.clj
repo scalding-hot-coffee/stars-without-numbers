@@ -48,14 +48,8 @@
   (when-let [tx (not-empty (resource-retractions (d/db conn)))]
     (d/transact! conn tx)))
 
-(defn replace-resources!
-  "Replace the derived graph with a fresh extraction. Use a single writer and no external refs."
-  [target records]
-  (let [{:keys [schema tx-data]} (resources/prepare records)
-        attrs (-> schema
-                  (assoc :swn/derived {:db/valueType :db.type/boolean})
-                  (assoc-in [:db/ident :db/unique] :db.unique/identity))
-        defaults {:db/cardinality :db.cardinality/one}
+(defn- schema-changes [target attrs]
+  (let [defaults {:db/cardinality :db.cardinality/one}
         current (d/schema target)
         db (d/db target)
         ;; Only derived data may change representation. A populated field
@@ -81,21 +75,31 @@
                                         (every? #(seq (d/datoms db :eav (:e %) :swn/derived true))
                                                 (d/datoms db :ave k)))]
                          k))
-        installed (apply dissoc current upgrades)
-        ids (into #{} (map second) tx-data)]
+        installed (apply dissoc current upgrades)]
     (doseq [[k spec] attrs
             :let [existing (installed k)]
             :when (and existing
                        (not= (merge defaults spec)
                              (merge defaults (select-keys existing [:db/valueType :db/cardinality :db/unique]))))]
       (throw (ex-info "Incompatible resource schema" {:attribute k :existing existing :requested spec})))
+    (apply dissoc attrs (keys installed))))
+
+(defn replace-resources!
+  "Replace the derived graph with a fresh extraction. Use a single writer and no external refs."
+  [target records]
+  (let [{:keys [schema tx-data]} (resources/prepare records)
+        attrs (-> schema
+                  (assoc :swn/derived {:db/valueType :db.type/boolean})
+                  (assoc-in [:db/ident :db/unique] :db.unique/identity))
+        new-attrs (schema-changes target attrs)
+        ids (into #{} (map second) tx-data)
+        db (d/db target)]
     ;; Datalevin's built-in :db/ident upserts. Never absorb a source entity.
     (let [names (into #{} (keep (fn [[_ _ a v]] (when (= a :db/ident) v))) tx-data)]
       (doseq [fact (d/datoms db :ave :db/ident)
               :when (and (names (:v fact)) (empty? (d/datoms db :eav (:e fact) :swn/derived true)))]
         (throw (ex-info "Resource identity already in use" {:ident (:v fact)}))))
-    (let [new-attrs (apply dissoc attrs (keys installed))
-          old (resource-retractions db)
+    (let [old (resource-retractions db)
           tx (into tx-data (map (fn [id] [:db/add id :swn/derived true])) ids)]
       (d/with-transaction [writer target]
         (when (seq old) (d/transact! writer old))
@@ -103,11 +107,93 @@
         (d/transact! writer tx))
       {:resources (count records) :entities (count ids)})))
 
+(defn- read-chapter [conn root]
+  ;; Follow containment, but read only the identity fact across a book link.
+  (let [db (d/db conn)
+        layout (d/schema conn)
+        children (fn [row]
+                   (for [{:keys [a v]} row
+                         :when (and (= :db.type/ref (:db/valueType (layout a)))
+                                    (not (resources/reference-attributes a)))]
+                     (d/datoms db :eav v)))
+        facts (mapcat identity (tree-seq seq children (d/datoms db :eav root)))
+        links (for [{:keys [a v]} facts :when (resources/reference-attributes a)]
+                (first (d/datoms db :eav v :db/ident)))]
+    (schema/read-tree layout (concat facts (distinct links)) root)))
+
+(defn- establish-identities! [conn loaders combined?]
+  ;; Only the attribute summary and query names survive a batch. Datalevin
+  ;; itself indexes the identities, including those from earlier books.
+  (reduce
+   (fn [{:keys [queries inference]} load-chapter]
+     (let [records (load-chapter)
+           names (mapv :resource/query records)
+           {:keys [schema tx-data inference]}
+           (schema/prepare-identities records resources/options inference)]
+       (when-not (and (vector? records) (seq names) (every? symbol? names)
+                      (apply distinct? names) (not-any? queries names))
+         (throw (ex-info "Expected distinct resource queries" {:queries names})))
+       (doseq [[_ _ _ id] tx-data]
+         (when (seq (d/datoms (d/db conn) :ave :db/ident id))
+           (throw (ex-info "Resource identity already in use" {:ident id}))))
+       (when (seq tx-data)
+         (d/transact! conn (if combined?
+                             (into tx-data (map (fn [[_ e]] [:db/add e :swn/derived true])) tx-data)
+                             tx-data)))
+       {:schema schema :inference inference :queries (into queries names)}))
+   {:queries #{}} loaders))
+
+(defn- write-chapters! [conn loaders combined?]
+  (when-not (seq loaders) (throw (ex-info "No resource chapters" {})))
+  (let [{:keys [inference schema queries]} (establish-identities! conn loaders combined?)
+        changes (schema-changes conn (dissoc schema :db/ident))]
+    (when (seq changes) (d/update-schema conn changes))
+    (let [{:keys [remaining roots entities]}
+          (reduce
+           (fn [{:keys [roots entities remaining]} load-chapter]
+             (let [records (load-chapter)
+                   names (mapv :resource/query records)
+                   {:keys [tx-data]} (schema/prepare-content records resources/options inference)
+                   ids (into #{} (map second) tx-data)]
+               (when-not (and (seq names) (apply distinct? names) (every? remaining names))
+                 (throw (ex-info "Chapter queries changed between passes" {:queries names})))
+               (when combined?
+                 ;; A PDF entity with the same ident must never become a book definition.
+                 (doseq [ref (into #{} (comp (mapcat (juxt second last)) (filter vector?)) tx-data)
+                         :when (not (:swn/derived (d/entity (d/db conn) ref)))]
+                   (throw (ex-info "Reference outside the imported books" {:reference ref}))))
+               (let [tx (if combined?
+                          (into tx-data (for [e ids :when (number? e)] [:db/add e :swn/derived true]))
+                          tx-data)
+                     report (d/transact! conn tx)
+                     root (get (:tempids report) -1)]
+                 (when-not combined?
+                   (when-not (= records (read-chapter conn root))
+                     (throw (ex-info "Chapter did not round-trip" {:queries names}))))
+                 {:roots (conj roots root) :entities (+ entities (count ids))
+                  :remaining (reduce disj remaining names)})))
+           {:roots [] :entities 0 :remaining queries} loaders)]
+      (when (seq remaining)
+        (throw (ex-info "Missing queries in content pass" {:missing remaining})))
+      {:roots roots :entities entities :resources (count queries)})))
+
 (defn transact-resources!
-  "Extract from the rulebook into the same connection or a dedicated target."
+  "Replace the derived graph in one transaction, extracting one chapter at a time."
   ([conn] (transact-resources! (d/db conn) conn))
   ([source-db target]
-   (replace-resources! target (resources/extract source-db))))
+   (let [loaders (resources/chapter-loaders source-db)]
+     (d/with-transaction [writer target]
+       (when-not (:swn/derived (d/schema writer))
+         (d/update-schema writer {:swn/derived {:db/valueType :db.type/boolean}}))
+       (loop []
+         (let [db (d/db writer)
+               batch (d/datoms db :ave :swn/derived true nil 512)]
+           (when (seq batch)
+             (d/transact! writer
+               (vec (for [marker batch, fact (d/datoms db :eav (:e marker))]
+                      [:db/retract (:e fact) (:a fact) (:v fact)])))
+             (recur))))
+       (dissoc (write-chapters! writer loaders true) :roots)))))
 
 ;; Each edition is built separately. Only the small pointer changes on publish.
 (defn- current-snapshot [dir]
@@ -115,7 +201,11 @@
     (when (.isFile file)
       (let [{:keys [generation root] :as snapshot} (edn/read-string (slurp file))]
         (when-not (and (string? generation) (re-matches #"edition-\d+" generation)
-                       (pos-int? root) (.isFile (io/file dir generation "data.mdb")))
+                       (case (:format snapshot)
+                         1 (pos-int? root)
+                         2 (and (seq (:roots snapshot)) (every? pos-int? (:roots snapshot)))
+                         false)
+                       (.isFile (io/file dir generation "data.mdb")))
           (throw (ex-info "Invalid resource snapshot" {:dir dir})))
         snapshot))))
 
@@ -127,45 +217,79 @@
      (d/create-conn (.getCanonicalPath (io/file dir generation)))
      (throw (ex-info "No resource snapshot. Run build-resources! first." {:dir dir})))))
 
-(defn publish-resources!
-  "Publish a complete vector of extracted records. Reuse an identical edition.
-   Existing readers keep their previous snapshot. Run one publisher per directory."
-  [dir records]
-  (let [{:keys [schema tx-data]} (resources/prepare records)
+(defn connect-campaign
+  "Open a persistent campaign. On first use copy a published edition into a
+   new directory. Reopening never refreshes or replaces player data."
+  ([dir] (connect-campaign dir "data/resources"))
+  ([dir publication]
+   (let [target (io/file dir)
+         path (.getCanonicalPath target)
+         fresh? (not (.exists target))]
+     (if fresh?
+       (let [source (connect-resources publication)]
+         (try
+           (Files/createDirectories (.getParent (.toPath (.getCanonicalFile target)))
+                                    (make-array java.nio.file.attribute.FileAttribute 0))
+           (Files/createDirectory (.toPath target) (make-array java.nio.file.attribute.FileAttribute 0))
+           (d/copy (d/db source) path)
+           (finally (d/close source))))
+       (when-not (.isFile (io/file target "data.mdb"))
+         (throw (ex-info "Expected a new path or a campaign database" {:dir dir}))))
+     (let [conn (d/create-conn path)]
+       (try
+         (when fresh?
+           (d/update-schema conn {:character/id {:db/valueType :db.type/uuid
+                                                  :db/unique :db.unique/identity}}))
+         (when-not (get (d/schema conn) :character/id)
+           (throw (ex-info "Expected a campaign database" {:dir dir})))
+         conn
+         (catch Exception e
+           (d/close conn)
+           (throw e)))))))
+
+(defn publish-chapters!
+  "Publish a vector of repeatable zero-argument chapter loaders. One writer
+   per directory. Keep the previous edition visible until all joins verify."
+  [dir loaders]
+  (let [attr (make-array java.nio.file.attribute.FileAttribute 0)
+        directory (Files/createDirectories (.toPath (io/file dir)) attr)
         current (current-snapshot dir)
-        directory (.toPath (io/file dir))]
-    (if (and current
-             (let [conn (connect-resources dir)]
-               (try
-                 (let [db (d/db conn)]
-                   (and (= (:format current) 1)
-                        (= records (schema/read-tree (d/schema conn) (d/datoms db :eav) (:root current)))))
-                 (finally (d/close conn)))))
-      current
-      (let [attrs (make-array java.nio.file.attribute.FileAttribute 0)
-            generation (Files/createTempDirectory (Files/createDirectories directory attrs) "edition-" attrs)
-            conn (d/create-conn (str (.toAbsolutePath generation)) schema)
-            root (try
-                   (let [report (d/transact! conn tx-data)
-                         root (get (:tempids report) -1)
-                         db (d/db conn)]
-                     (when-not (and (= (count records) (count (d/datoms db :ave :resource/query)))
-                                    (= records (schema/read-tree schema (d/datoms db :eav) root)))
-                       (throw (ex-info "Incomplete resource import" {:dir dir})))
-                     root)
-                   (finally (d/close conn)))
-            entry {:format 1 :generation (str (.getFileName generation)) :root root}
-            tmp (Files/createTempFile directory "current-" ".edn" attrs)]
-        (spit (.toFile tmp) (pr-str entry))
-        (Files/move tmp (.resolve directory "current.edn")
-                    (into-array StandardCopyOption [StandardCopyOption/ATOMIC_MOVE
-                                                   StandardCopyOption/REPLACE_EXISTING]))
-        entry))))
+        generation (Files/createTempDirectory directory "edition-" attr)
+        discard #(doseq [f (reverse (file-seq (.toFile generation)))] (io/delete-file f true))]
+    (try
+      (let [conn (d/create-conn (str (.toAbsolutePath generation)))
+            {:keys [roots]} (try (write-chapters! conn loaders false)
+                                 (finally (d/close conn)))
+            same? (when (and (= 2 (:format current)) (= (count roots) (count (:roots current))))
+                    (let [prior (connect-resources dir)]
+                      (try
+                        (let [fresh (d/create-conn (str (.toAbsolutePath generation)))]
+                          (try
+                            (every? (fn [[a b]] (= (read-chapter prior a) (read-chapter fresh b)))
+                                    (map vector (:roots current) roots))
+                            (finally (d/close fresh))))
+                        (finally (d/close prior)))))]
+        (if same?
+          (do (discard) current)
+          (let [entry {:format 2 :generation (str (.getFileName generation))
+                       :roots roots}
+                tmp (Files/createTempFile directory "current-" ".edn" attr)]
+            (spit (.toFile tmp) (pr-str entry))
+            (Files/move tmp (.resolve directory "current.edn")
+                        (into-array StandardCopyOption [StandardCopyOption/ATOMIC_MOVE
+                                                       StandardCopyOption/REPLACE_EXISTING]))
+            entry)))
+      (catch Exception e (discard) (throw e)))))
+
+(defn publish-resources!
+  "Publish an already materialized resource vector as a single batch."
+  [dir records]
+  (publish-chapters! dir [(constantly records)]))
 
 (defn build-resources!
-  "Run the chapter queries against one PDF database value, then publish."
+  "Read each chapter twice from a stable PDF snapshot."
   ([db] (build-resources! db "data/resources"))
-  ([db dir] (publish-resources! dir (resources/extract db))))
+  ([db dir] (publish-chapters! dir (resources/chapter-loaders db))))
 
 (comment
   (do
@@ -198,6 +322,11 @@
              [?bonus :ability/focus ?focus]
              [?focus :focus/name ?name]] (d/db game))
       (finally (d/close game))))
+
+  (let [campaign (connect-campaign "campaigns/example")]
+    (d/close campaign))
+
+  (publish-chapters! "data/example-edition" (resources/chapter-loaders db))
 
   (publish-resources! "data/resources" (resources/extract db))
 

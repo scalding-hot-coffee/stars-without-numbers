@@ -7,6 +7,7 @@
             [datalevin.core :as d]
             [com.shc.stars-without-numbers.chapters.shared :as shared]
             [com.shc.stars-without-numbers.chapters.character-creation :as character]
+            [com.shc.stars-without-numbers.chapters.character-sheet]
             [com.shc.stars-without-numbers.chapters.psionics :as psionics]
             [com.shc.stars-without-numbers.chapters.into-the-waiting-night :as intro]
             [com.shc.stars-without-numbers.chapters.systems :as systems]
@@ -143,6 +144,7 @@
 
 (def ^:private chapter-namespaces
   '(com.shc.stars-without-numbers.chapters.character-creation
+    com.shc.stars-without-numbers.chapters.character-sheet
     com.shc.stars-without-numbers.chapters.psionics
     com.shc.stars-without-numbers.chapters.into-the-waiting-night
     com.shc.stars-without-numbers.chapters.systems

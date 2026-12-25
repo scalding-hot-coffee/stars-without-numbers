@@ -1,10 +1,12 @@
 (ns com.shc.stars-without-numbers.gameplay
   "Discover queries over published resources separately from PDF extraction."
-  (:require [com.shc.stars-without-numbers.gameplay.character-creation]))
+  (:require [com.shc.stars-without-numbers.gameplay.character-creation]
+            [com.shc.stars-without-numbers.gameplay.characters]))
 
 (defn query-vars [criteria]
-  (->> (ns-publics 'com.shc.stars-without-numbers.gameplay.character-creation)
-       vals
+  (->> '(com.shc.stars-without-numbers.gameplay.character-creation
+          com.shc.stars-without-numbers.gameplay.characters)
+       (mapcat (comp vals ns-publics))
        (filter (fn [v]
                  (let [m (meta v)]
                    (and (:query/book m) (= criteria (select-keys m (keys criteria)))))))
@@ -16,4 +18,6 @@
 (comment
   (query-vars {:query/chapter :character-creation})
 
-  (query-symbols {:query/step 4}))
+  (query-symbols {:query/step 4})
+
+  (query-symbols {:query/source :campaign}))

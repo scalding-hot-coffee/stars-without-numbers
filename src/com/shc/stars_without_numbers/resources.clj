@@ -7,10 +7,19 @@
 (defn extract [db]
   (mapv #(% db) (chapters/query-vars {})))
 
+(defn chapter-loaders
+  "Group only query Vars. Each zero-argument function extracts a fresh chapter
+   from the same PDF snapshot. Book and chapter together define the batch."
+  ([db] (chapter-loaders db {}))
+  ([db criteria]
+   (let [group #(mapv (meta %) [:query/book :query/chapter])]
+     (mapv (fn [queries] (fn [] (mapv #(% db) queries)))
+           (partition-by group (sort-by group (chapters/query-vars criteria)))))))
+
 ;; These fields name entities. Other keywords can be units, field names or
 ;; categories. Ordered vectors (including quick actions) keep their positions.
 (def reference-attributes
-  #{:step/selection :row/focus-table :training/action :training/quick-alternative
+  #{:step/equipment :step/selection :row/focus-table :training/action :training/quick-alternative
     :mod/redesign
     :ability/action :ability/advancement-rule :ability/class :ability/combat-action
     :ability/creation-rule :ability/cyberware :ability/eligible-skills :ability/equipment-mod
@@ -97,6 +106,7 @@
     :section/combat-action :section/discipline :section/focus :section/lens :section/rule
     :section/sequence :section/table :section/technique :section/world-tag
     :sector/faction-creation-rule :sector/placement-rule :seize/grants :sensor/add-skill
+    :sheet/attribute :sheet/rule :sheet/save :sheet/sequence :sheet/skill
     :sensor/attribute :sensor/skill :service/vehicle :shield/rule :ship-action/timing
     :ship-attack/best-attribute :ship-attack/fighter-alternative :ship-attack/luck
     :ship-attack/qualities :ship-attack/rule :ship-attack/skill
@@ -124,18 +134,21 @@
     :weapon/integral-projector :weapon/skill :world-type/shared-description
     :world-type/technology :world/points-table :world/table :world/tag-rule :world/tag-table})
 
+(def options {:identity-key :db/ident :reference-attributes reference-attributes})
+
 (defn prepare [records]
   (let [names (map :resource/query records)]
     (when-not (and (vector? records) (seq records) (every? symbol? names) (apply distinct? names))
       (throw (ex-info "Expected a vector of resources with distinct query symbols" {})))
-    (schema/prepare records {:identity-key :db/ident
-                             :reference-attributes reference-attributes})))
+    (schema/prepare records options)))
 
 (comment
   ;; Load this file, then evaluate the do form once in this namespace.
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
     (def db (d/db conn)))
+
+  ((first (chapter-loaders db)))
 
   (def records (extract db))
 

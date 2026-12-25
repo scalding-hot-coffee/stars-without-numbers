@@ -1,6 +1,8 @@
 (ns com.shc.stars-without-numbers.gameplay.character-creation
   "Read published rules with a character in progress. Pass {} before making choices.
-   Attributes and skills are maps from their canonical idents to numeric scores."
+   Attributes and skills are maps from their canonical idents to numeric scores.
+   Missing prerequisites can leave a question unanswered. Invalid levels, gear and
+   over-budget selections throw ExceptionInfo when a query uses them."
   (:require [datalevin.core :as d]))
 
 (defn attribute-generation
@@ -224,6 +226,15 @@
            [(hash-map :ability/picks ?count :ability/partial-classes ?options) ?result]]
          db class)))
 
+(defn- checked-partials [db character]
+  (let [partials (:character/partial-classes character #{})]
+    (when (seq partials)
+      (when-let [{:ability/keys [picks partial-classes]} (partial-class-options db character)]
+        (when-not (and (set? partials) (<= (count partials) picks) (every? partial-classes partials))
+          (throw (ex-info "Invalid partial class selection"
+                          {:character/partial-classes partials :ability/picks picks})))))
+    partials))
+
 (def ^:private selected-classes
   '[:find (distinct ?member) .
     :in $ ?class ?partials
@@ -264,7 +275,7 @@
                $ ?classes) ?bonuses]
            [(hash-map :focus/starting-levels ?levels :focus/levels-stack? ?stack
                       :focus/extra-pick-can-upgrade? ?upgrade :class/abilities (set ?bonuses)) ?result]]
-         db selected-classes class (:character/partial-classes character #{}))))
+         db selected-classes class (checked-partials db character))))
 
 (defn available-foci
   "Ordinary first picks after class restrictions. The GM adjudicates bonus category and background fit."
@@ -272,24 +283,25 @@
    :query/kind :gameplay :query/pages [17 23]}
   [db character]
   (when-let [class (:character/class character)]
-    {:collection/items
-     (d/q '[:find (distinct ?option) .
-            :in $ ?selected ?class ?partials
-            :where
-            [(q ?selected $ ?class ?partials) ?classes]
-            [(seq ?classes)]
-            [?f :focus/name ?name]
-            [?f :db/ident ?id]
-            (not [?f :focus/origin-rule _])
-            (not-join [?f ?classes]
-              [?f :focus/excluded-classes ?excluded]
-              [(contains? ?classes ?excluded)])
-            (or-join [?f ?classes]
-              (and [?f :focus/name _] (not [?f :focus/required-classes _]))
-              (and [?f :focus/required-classes ?required]
-                   [(contains? ?classes ?required)]))
-            [(hash-map :db/ident ?id :focus/name ?name) ?option]]
-          db selected-classes class (:character/partial-classes character #{}))}))
+    (when-let [items
+               (d/q '[:find (distinct ?option) .
+                      :in $ ?selected ?class ?partials
+                      :where
+                      [(q ?selected $ ?class ?partials) ?classes]
+                      [(seq ?classes)]
+                      [?f :focus/name ?name]
+                      [?f :db/ident ?id]
+                      (not [?f :focus/origin-rule _])
+                      (not-join [?f ?classes]
+                        [?f :focus/excluded-classes ?excluded]
+                        [(contains? ?classes ?excluded)])
+                      (or-join [?f ?classes]
+                        (and [?f :focus/name _] (not [?f :focus/required-classes _]))
+                        (and [?f :focus/required-classes ?required]
+                             [(contains? ?classes ?required)]))
+                      [(hash-map :db/ident ?id :focus/name ?name) ?option]]
+                    db selected-classes class (checked-partials db character))]
+      {:collection/items items})))
 
 (defn origin-options
   "Optional GM-approved material. VI foci and alien construction options are distinct."
@@ -311,37 +323,40 @@
        db))
 
 (defn hobby-skill-options
-  "Return legal choices and the resulting level. Missing skills have no map entry."
+  "Return the pick count and resulting levels. Exhausted choices yield an empty skills map."
   {:query/book :stars-without-number :query/chapter :character-creation :query/step 9
    :query/kind :gameplay :query/pages [24 27]}
   [db character]
-  (let [[count options]
-        (d/q '[:find [?picks (distinct ?pair)]
-               :in $ ?known
+  (let [[picks options]
+        (d/q '[:find [?picks ?options]
+               :in $ ?input
                :where
                [?step :step/selection ?choice]
                [?choice :training/pick-count ?picks]
                [?choice :receipt/below-level ?limit]
-               [?choice :training/action ?action]
-               [?action :action/skills ?s]
-               [?s :db/ident ?id]
-               [(get ?known ?id -1) ?current]
-               [(< ?current ?limit)]
-               [?choice :action/rule ?rule]
-               [?rule :training/receipts ?receipts]
-               [?receipts :schema/items ?receipt]
-               [?receipt :receipt/number ?number]
-               [?receipt :receipt/level ?level]
-               (or-join [?known ?id ?receipts ?current ?number]
-                 (and [(not (contains? ?known ?id))] [(= ?number 1)])
-                 (and [?receipts :schema/items ?previous]
-                      [?previous :receipt/level ?current]
-                      [?previous :receipt/number ?prior]
-                      [(= ?number (inc ?prior))]))
-               [(vector ?id ?level) ?pair]]
+               [(q [:find ?id ?level
+                    :in $ ?choice ?limit ?known
+                    :where
+                    [?choice :training/action ?action]
+                    [?action :action/skills ?s]
+                    [?s :db/ident ?id]
+                    [(get ?known ?id -1) ?current]
+                    [(< ?current ?limit)]
+                    [?choice :action/rule ?rule]
+                    [?rule :training/receipts ?receipts]
+                    [?receipts :schema/items ?receipt]
+                    [?receipt :receipt/number ?number]
+                    [?receipt :receipt/level ?level]
+                    (or-join [?known ?id ?receipts ?current ?number]
+                      (and [(not (contains? ?known ?id))] [(= ?number 1)])
+                      (and [?receipts :schema/items ?previous]
+                           [?previous :receipt/level ?current]
+                           [?previous :receipt/number ?prior]
+                           [(= ?number (inc ?prior))]))]
+                   $ ?choice ?limit ?input) ?options]]
              db (:character/skills character {}))]
-    (when count
-      {:training/pick-count count :character/skills (into {} options)})))
+    (when picks
+      {:training/pick-count picks :character/skills (into {} options)})))
 
 (defn psychic-skill-options
   "Follow the chosen class or an allowed partial selected by this Adventurer."
@@ -363,19 +378,386 @@
                  [?a :psychic/starting-level ?level]
                  [?a :ability/eligible-skills ?s]
                  [?s :db/ident ?skill]]
-               db selected-classes class (:character/partial-classes character #{}))]
+               db selected-classes class (checked-partials db character))]
       (when selection
         (assoc selection :ability/eligible-skills skills)))))
+
+(defn- character-level [character]
+  (let [level (:character/level character 1)]
+    (when-not (pos-int? level)
+      (throw (ex-info "Expected a positive character level" {:character/level level})))
+    level))
+
+;; Check the total and printed ranks. The GM decides whether an extra
+;; pick fits the category and background, and whether to allow an origin.
+(defn- checked-foci [db character]
+  (let [level (character-level character)
+        ranks (:character/foci character {})]
+    (when (seq ranks)
+      (let [{:keys [focus/starting-levels class/abilities]} (focus-allowances db character)
+            extra (reduce + 0 (map :ability/extra-focus-levels abilities))
+            earned (d/q '[:find [?at ...]
+                          :in $ ?level
+                          :where
+                          [_ :focus-advancement/character-levels ?entry]
+                          [?entry :schema/value ?at]
+                          [(<= ?at ?level)]]
+                        db level)
+            limit (when starting-levels (+ starting-levels extra (count earned)))
+            choices (into (:vi/origin-foci (origin-options db character))
+                          (map :db/ident) (:collection/items (available-foci db character)))
+            legal (d/q '[:find [?id ...]
+                         :in $ [[?id ?rank]]
+                         :where
+                         [?f :db/ident ?id]
+                         (or-join [?f ?rank]
+                           (and [?f :focus/levels ?levels]
+                                [?levels :schema/items ?pair]
+                                [?pair :schema/items ?key]
+                                [?key :schema/index 0]
+                                [?key :schema/value ?rank])
+                           (and [?f :focus/gm-defined? true]
+                                [_ :focus/default-picks-per-focus ?rank]))]
+                       db ranks)]
+        (when-not (and limit (every? pos-int? (vals ranks))
+                       (<= (reduce + (vals ranks)) limit)
+                       (every? choices (keys ranks)) (= (set legal) (set (keys ranks))))
+          (throw (ex-info "Invalid focus selection" {:character/foci ranks :focus/limit limit})))))
+    ranks))
+
+(defn maximum-hit-points
+  "Starting HP. Apply the minimum to the modified die, then add the class and focus grants."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 11
+   :query/kind :gameplay :query/pages [17 24]}
+  [db character]
+  (when-let [class (:character/class character)]
+    (d/q '[:find ?result .
+           :in $ ?selected ?class ?partials ?mods ?foci
+           :where
+           [?c :db/ident ?class]
+           [?c :class/starting-hp-roll ?die]
+           [?c :class/hp-minimum ?floor]
+           [?c :class/hp-modifier ?attribute]
+           [?attribute :db/ident ?id]
+           [(get ?mods ?id) ?modifier]
+           [(q ?selected $ ?class ?partials) ?classes]
+           [(q [:find [?bonus ...] :in $ [?member ...]
+                :where [?member :class/abilities ?a] [?a :ability/hp-per-level ?bonus]]
+               $ ?classes) ?class-bonuses]
+           [(q [:find [?bonus ...] :in $ ?levels
+                :where
+                [?f :focus/abilities ?a] [?f :db/ident ?focus]
+                [?a :ability/hp-per-level ?bonus] [?a :ability/level ?required]
+                [(get ?levels ?focus 0) ?level] [(>= ?level ?required)]]
+               $ ?foci) ?focus-bonuses]
+           [(hash-map :class/starting-hp-roll ?die :hp/modifier ?modifier :class/hp-minimum ?floor
+                      :hp/class-bonus (reduce + 0 ?class-bonuses)
+                      :hp/focus-bonus (reduce + 0 ?focus-bonuses)) ?result]]
+         db selected-classes class (checked-partials db character)
+         (:character/modifiers (attribute-modifiers db character)) (checked-foci db character))))
+
+(defn base-attack-bonus
+  "Default to first level. Count only partial class bonuses earned by this level."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 12
+   :query/kind :gameplay :query/pages [17 24]}
+  [db character]
+  (when-let [class (:character/class character)]
+    (d/q '[:find ?result .
+           :in $ ?selected ?class ?partials ?level
+           :where
+           [?c :db/ident ?class]
+           [?c :class/attack-level-divisor ?divisor]
+           [?c :class/attack-rounding :rounding/down]
+           [(q ?selected $ ?class ?partials) ?classes]
+           [(q [:find ?at ?bonus :in $ [?member ...] ?current
+                :where
+                [?member :class/abilities ?a]
+                [?a :ability/attack-bonus ?bonus]
+                [?a :ability/attack-levels ?levels]
+                [?levels :schema/items ?entry]
+                [?entry :schema/value ?at]
+                [(<= ?at ?current)]]
+               $ ?classes ?level) ?earned]
+           [(quot ?level ?divisor) ?base]
+           [(reduce + ?base (map second ?earned)) ?total]
+           [(hash-map :attack/base-bonus ?total) ?result]]
+         db selected-classes class (checked-partials db character)
+         (character-level character))))
+
+(defn starting-equipment
+  "Choose a package or roll credits. Preserve each package's quantities, order and cash."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 13
+   :query/kind :gameplay :query/pages [24 25]}
+  [db _character]
+  (let [[dice multiplier packages]
+        (d/q '[:find [?dice ?multiplier (distinct ?package)]
+               :where
+               [?step :step/equipment ?catalog]
+               [?step :credits/dice ?dice]
+               [?step :credits/multiplier ?multiplier]
+               [?catalog :collection/items ?items]
+               [?items :schema/items ?p]
+               [?p :db/ident ?id]
+               [?p :equipment-package/name ?name]
+               [?p :equipment-package/credits ?credits]
+               [(q [:find ?i ?item :in $ ?p
+                    :where
+                    [?p :equipment-package/items ?slot]
+                    [?slot :schema/index ?i]
+                    [?slot :item/definition ?definition]
+                    [?definition :db/ident ?ref]
+                    [?slot :item/count ?count]
+                    [?slot :item/unit ?unit]
+                    [?slot :item/label ?label]
+                    [(get-else $ ?slot :item/tl -1) ?tl]
+                    [(hash-map :item/definition ?ref :item/count ?count :item/unit ?unit
+                               :item/label ?label) ?base]
+                    (or-join [?tl ?base ?item]
+                      (and [(neg? ?tl)] [(identity ?base) ?item])
+                      (and [(<= 0 ?tl)] [(assoc ?base :item/tl ?tl) ?item]))]
+                   $ ?p) ?entries]
+               [(mapv second (sort-by first ?entries)) ?gear]
+               [(hash-map :db/ident ?id :equipment-package/name ?name
+                          :equipment-package/credits ?credits :equipment-package/items ?gear) ?package]]
+             db)]
+    (when dice
+      {:credits/dice dice :credits/multiplier multiplier :collection/items packages})))
+
+;; A weapon can offer several skills (grenades) or several attributes.
+;; Keep the skill alternatives separate, taking the best modifier only.
+(def ^:private weapon-options
+  '[:find ?id ?w ?type ?skill (max ?modifier)
+    :in $ [?id ...] ?mods
+    :where
+    [?w :db/ident ?id]
+    [?w :weapon/type ?type]
+    (not [?w :blast/save _])
+    (or-join [?w ?s]
+      [?w :weapon/skill ?s]
+      (and [?w :range/rule ?rule] [?rule :weapon/skill ?s] (not [?w :grenade/rule _]))
+      (and [?w :grenade/rule ?rule] [?rule :grenade/skills ?s])
+      (and [?w :heavy/rule ?rule] [?rule :weapon/skill ?s]))
+    [?s :db/ident ?skill]
+    [?w :weapon/attributes ?a]
+    [?a :db/ident ?attribute]
+    [(get ?mods ?attribute) ?modifier]
+    (not-join [?w ?mods]
+      [?w :weapon/attributes ?other]
+      [?other :db/ident ?required]
+      [(not (contains? ?mods ?required))])])
+
+(defn- checked-weapons [db character]
+  (let [weapons (:character/weapons character #{})
+        unknown (d/q '[:find [?id ...]
+                       :in $ [?id ...]
+                       :where
+                       (not-join [?id] [?w :db/ident ?id] [?w :weapon/type _])]
+                     db weapons)]
+    (when (seq unknown)
+      (throw (ex-info "Unknown weapon" {:character/weapons (set unknown)})))
+    weapons))
+
+(defn weapon-attack-bonuses
+  "Normal attacks with equipped weapons. Return both legal skills for grenades."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 14
+   :query/kind :gameplay :query/pages [49 69]}
+  [db character]
+  (when-let [base (:attack/base-bonus (base-attack-bonus db character))]
+    {:collection/items
+     (or (d/q '[:find (distinct ?entry) .
+                :in $ ?options ?weapons ?mods ?skills ?base
+                :where
+                [?rule :db/ident :swn.rule/attack]
+                [?rule :attack/untrained-penalty ?penalty]
+                [?rule :attack/pc-add-skill? true]
+                [?rule :attack/pc-add-modifier? true]
+                [(q ?options $ ?weapons ?mods) [[?id ?w ?type ?skill ?mod]]]
+                [(get ?skills ?skill ?penalty) ?training]
+                [(q [:find [?bonus ...] :in $ ?w
+                     :where [?w :energy/rule ?rule] [?rule :attack/modifier ?bonus]]
+                    $ ?w) ?energy]
+                [(reduce + 0 ?energy) ?accuracy]
+                [(+ ?base ?training ?mod ?accuracy) ?total]
+                [(hash-map :db/ident ?id :weapon/skill ?skill :attack/base-bonus ?base
+                           :attack/skill-modifier ?training :attack/attribute-modifier ?mod
+                           :attack/weapon-modifier ?accuracy :attack/bonus ?total) ?entry]]
+              db weapon-options (checked-weapons db character)
+              (:character/modifiers (attribute-modifiers db character))
+              (:character/skills character {}) base)
+         #{})}))
+
+(defn weapon-damage
+  "Damage on a normal hit, before target defenses. Include eligible optional skill bonuses."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 15
+   :query/kind :gameplay :query/pages [20 69]}
+  [db character]
+  {:collection/items
+   (or (d/q '[:find (distinct ?entry) .
+              :in $ ?options ?weapons ?mods ?skills ?foci
+              :where
+              [?rule :db/ident :swn.rule/attack]
+              [?rule :damage/pc-add-modifier? true]
+              (or-join [?weapons ?options ?mods ?skills ?foci ?rule ?entry]
+                (and [(identity ?weapons) [?id ...]]
+                     [?w :db/ident ?id]
+                     [?w :damage/dice ?dice]
+                     (or-join [?w ?save]
+                       [?w :blast/save ?save]
+                       (and [?w :grenade/rule ?grenade] [?grenade :grenade/save ?save]))
+                     [?save :db/ident ?saving-throw]
+                     [(hash-map :db/ident ?id :damage/dice ?dice :damage/modifier 0
+                                :damage/save ?saving-throw) ?entry])
+                (and [(q ?options $ ?weapons ?mods) [[?id ?w ?type ?skill ?mod]]]
+                     (not [?w :grenade/rule _])
+                     [?w :damage/dice ?base]
+                     [(get ?skills ?skill 0) ?level]
+                     [(q [:find [?id ...] :in $ ?rule
+                          :where [?rule :damage/default-bonus-skills ?s] [?s :db/ident ?id]]
+                         $ ?rule) ?defaults]
+                     [(q [:find [?id ...] :in $ ?type ?ranks
+                          :where
+                          [?f :focus/abilities ?a] [?f :db/ident ?focus]
+                          [?a :damage/skill ?s] [?a :ability/level ?min]
+                          [(>= (get ?ranks ?focus 0) ?min)]
+                          [?a :damage/weapon-types ?types]
+                          [?types :schema/items ?slot] [?slot :schema/value ?type]
+                          [?s :db/ident ?id]]
+                         $ ?type ?foci) ?optional]
+                     [(select-keys ?skills (concat ?defaults ?optional)) ?bonuses]
+                     [(get ?bonuses ?skill 0) ?bonus]
+                     [(q [:find [?dice ...] :in $ ?w ?level ?ranks
+                          :where
+                          [?w :unarmed/rule _]
+                          [?f :focus/abilities ?a] [?f :db/ident ?focus]
+                          [?a :ability/level ?min] [(>= (get ?ranks ?focus 0) ?min)]
+                          [?a :unarmed/damage-by-level ?table] [?table :schema/items ?row]
+                          [?row :skill/level ?level] [?row :unarmed/damage ?dice]]
+                         $ ?w ?level ?foci) ?overrides]
+                     [(get (vec ?overrides) 0 ?base) ?dice]
+                     [(hash-map :db/ident ?id :damage/dice ?dice :damage/attribute-modifier ?mod
+                                :damage/skill-bonus ?bonus :damage/modifier (+ ?mod ?bonus)) ?entry]))]
+            db weapon-options (checked-weapons db character)
+            (:character/modifiers (attribute-modifiers db character))
+            (:character/skills character {}) (checked-foci db character))
+       #{})})
+
+(defn armor-class
+  "Compare armor and Ironhide before applying an effective shield and Dexterity."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 16
+   :query/kind :gameplay :query/pages [22 65]}
+  [db character]
+  (let [[attr base effective]
+        (d/q '[:find [?attr ?base ?effective]
+               :in $ ?character ?level ?foci
+               :where
+               [?rule :db/ident :swn.rule/armor]
+               [?rule :armor/unarmored-ac ?unarmored]
+               [?rule :armor/attribute ?a]
+               [?a :db/ident ?attr]
+               [(q [:find [?ac ...]
+                    :in $ ?ranks ?lvl
+                    :where
+                    [?focus :focus/abilities ?grant] [?focus :db/ident ?id]
+                    [?grant :ability/level ?required]
+                    [(>= (get ?ranks ?id 0) ?required)]
+                    [?grant :armor/stacks-with-armor? false]
+                    [?grant :armor/dexterity-applies? true]
+                    [?grant :armor/base-ac ?start]
+                    [?grant :armor/level-divisor ?divisor]
+                    [?grant :armor/rounding :rounding/up]
+                    [(quot (+ ?lvl (dec ?divisor)) ?divisor) ?increase]
+                    [(+ ?start ?increase) ?ac]]
+                   $ ?foci ?level) ?innate]
+               (or-join [?character ?unarmored ?worn]
+                 (and [(not (contains? ?character :character/armor))] [(identity ?unarmored) ?worn])
+                 (and [(get ?character :character/armor) ?id]
+                      [?armor :db/ident ?id]
+                      (or [?armor :armor/ac ?worn]
+                          (and [?armor :armor/base-ac ?worn] (not [?armor :ability/type _])))
+                      [(number? ?worn)]))
+               [(reduce max ?worn ?innate) ?base]
+               (or-join [?character ?base ?effective]
+                 (and [(not (contains? ?character :character/shield))] [(identity ?base) ?effective])
+                 (and [(get ?character :character/shield) ?shield]
+                      [?s :db/ident ?shield]
+                      [?s :shield/rule ?rule]
+                      [?rule :shield/bonus-if-ac-at-least-base? true]
+                      [?s :shield/base-ac ?minimum]
+                      [?s :shield/ac-bonus ?bonus]
+                      (or-join [?base ?minimum ?bonus ?effective]
+                        (and [(>= ?base ?minimum)] [(+ ?base ?bonus) ?effective])
+                        (and [(< ?base ?minimum)] [(identity ?minimum) ?effective]))))]
+             db character (character-level character) (checked-foci db character))]
+    (when-not attr
+      (throw (ex-info "Unknown or misplaced armor"
+                      (select-keys character [:character/armor :character/shield]))))
+    (when-let [dex (get (:character/modifiers (attribute-modifiers db character)) attr)]
+      {:armor/base-ac base :armor/shield-modifier (- effective base)
+       :armor/attribute-modifier dex :armor/ac (+ effective dex)})))
+
+(defn saving-throws
+  "Only report a save when both candidate scores are known."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 17
+   :query/kind :gameplay :query/pages [24 46]}
+  [db character]
+  {:character/saves
+   (into {}
+         (d/q '[:find ?id (min ?target)
+                :in $ ?level ?mods
+                :where
+                [?rule :db/ident :swn.rule/saving-throws]
+                [?rule :collection/items ?saves]
+                [?saves :schema/items ?save]
+                [?save :db/ident ?id]
+                [?rule :save/initial ?base]
+                [?rule :save/initial-level ?first]
+                [?rule :save/decrease-per-level ?decrease]
+                [?rule :save/subtract-best-modifier? true]
+                [(>= ?level ?first)]
+                [?save :save/best-modifier-from ?a]
+                [?a :db/ident ?attr]
+                [(get ?mods ?attr) ?mod]
+                (not-join [?save]
+                  [?save :save/best-modifier-from ?other]
+                  [?other :db/ident ?required]
+                  [(not (contains? ?mods ?required))])
+                [(- ?base ?mod (* ?decrease (- ?level ?first))) ?target]]
+              db (character-level character) (:character/modifiers (attribute-modifiers db character))))})
+
+(defn character-goals
+  "Report which narrative choices still need nonblank text."
+  {:query/book :stars-without-number :query/chapter :character-creation :query/step 18
+   :query/kind :gameplay :query/pages [5 5]}
+  [db character]
+  (d/q '[:find ?result .
+         :in $ ?character
+         :where
+         [?step :step/required-fields ?fields]
+         [?step :goal/changeable? ?changeable]
+         [(q [:find [?field ...] :in $ ?fields ?input
+              :where
+              [?fields :schema/items ?item] [?item :schema/value ?field]
+              [(clojure.string/blank? (get ?input ?field ""))]]
+             $ ?fields ?character) ?missing]
+         [(hash-map :character/missing (set ?missing) :goal/changeable? ?changeable) ?result]]
+       db character))
 
 (comment
   (do
     (def conn ((requiring-resolve 'com.shc.stars-without-numbers.db/connect)))
     (def db (d/db conn))
-    (def hero {:character/attributes {:attribute/dexterity 14 :attribute/wisdom 7}
+    (def hero {:character/attributes {:attribute/strength 12 :attribute/dexterity 14
+                                       :attribute/constitution 10 :attribute/wisdom 7
+                                       :attribute/intelligence 11 :attribute/charisma 9}
+               :character/level 1
+               :character/name "Rin"
+               :character/armor :armor/woven-body-armor
+               :character/weapons #{:weapon/laser-rifle :weapon/medium-primitive-weapon}
+               :character/foci {:focus/gunslinger 1}
                :character/background :background/pilot
                :character/class :class/adventurer
                :character/partial-classes #{:class/partial-expert :class/partial-psychic}
-               :character/skills {:skill/pilot 0 :skill/fix 1}}))
+               :character/skills {:skill/pilot 0 :skill/fix 1 :skill/shoot 0}}))
 
   ;; Run once on a PDF-only or older publication to refresh the rules.
   (do
@@ -407,5 +789,21 @@
   (hobby-skill-options db hero)
 
   (psychic-skill-options db hero)
+
+  (maximum-hit-points db hero)
+
+  (base-attack-bonus db hero)
+
+  (starting-equipment db hero)
+
+  (weapon-attack-bonuses db hero)
+
+  (weapon-damage db hero)
+
+  (armor-class db hero)
+
+  (saving-throws db hero)
+
+  (character-goals db hero)
 
   (d/close conn))

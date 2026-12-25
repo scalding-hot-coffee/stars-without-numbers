@@ -463,7 +463,7 @@
            [(re-find (re-pattern "beyond normal range take a (-[0-9]+)") ?text) [_ ?n]]
            [(parse-long ?n) ?penalty]
            [(assoc ?section :db/ident :swn.rule/ranged-weapons
-                   :range/beyond-normal-modifier ?penalty :attack/rule :swn.rule/attack) ?rule]]
+                   :weapon/skill :skill/shoot :range/beyond-normal-modifier ?penalty :attack/rule :swn.rule/attack) ?rule]]
          (rule-prose db 66 "Ranged Weapons"))))
 
 (defn- ranged-weapons-source [db]
@@ -600,7 +600,7 @@
              (and [(= ?magazine "N/A")] [(identity ?row) ?weapon]))
            [(merge ?weapon ?burst ?energy ?facts ?source) ?item]
            [(assoc ?item :db/ident ?id :section/page ?page :range/rule :swn.rule/ranged-weapons
-                   :weapon/attributes #{:attribute/dexterity} :range/normal-meters ?normal :range/maximum-meters ?maximum
+                   :weapon/type :weapon/ranged :weapon/attributes #{:attribute/dexterity} :range/normal-meters ?normal :range/maximum-meters ?maximum
                    :damage/dice ?dice) ?entry]]
          (weapon-descriptions (:table/rows (ranged-weapons-source db))
                               (equipment-sections db))
@@ -644,10 +644,10 @@
                   [(hash-map :shock/rule :swn.rule/shock :shock/damage ?damage :shock/maximum-ac ?limit) ?facts]))
            (or-join [?id ?row ?special]
              (and [(= ?id :weapon/stun-baton)]
-                  [(hash-map :stun-baton/lethal? false :injury/rule :swn.rule/injury
+                  [(hash-map :weapon/skill :skill/stab :stun-baton/lethal? false :injury/rule :swn.rule/injury
                              :stun-baton/trickle-charge? true) ?special])
              (and [(= ?id :weapon/suit-ripper)]
-                  [(hash-map :suit-ripper/tears-per-hit 1 :suit-ripper/target :equipment/vacc-suit
+                  [(hash-map :weapon/skill :skill/stab :suit-ripper/tears-per-hit 1 :suit-ripper/target :equipment/vacc-suit
                              :suit-ripper/illegal-in-space? true) ?special])
              (and [(= ?id :weapon/unarmed-attack)]
                   [(hash-map :weapon/skill :skill/punch :unarmed/rule :swn.rule/other-melee) ?special])
@@ -658,6 +658,7 @@
            [(merge ?row ?facts ?source ?special) ?weapon]
            [(get ?row :weapon/damage) ?dice]
            [(assoc ?weapon :db/ident ?id :section/page ?page :attack/rule :swn.rule/attack
+                   :weapon/type (get {:weapon/unarmed-attack :weapon/unarmed} ?id :weapon/melee)
                    :weapon/attributes ?options :damage/dice ?dice) ?entry]]
          (weapon-descriptions (:table/rows (melee-weapons-source db))
                               (equipment-sections db))
@@ -755,7 +756,7 @@
                   [(hash-map :range/normal-meters ?normal :range/maximum-meters ?maximum) ?distance]))
            [(merge ?row ?mode ?stats ?facts ?source ?distance) ?weapon]
            [(assoc ?weapon :db/ident ?id :section/page ?page :heavy/rule :swn.rule/heavy-weapons
-                   :damage/dice ?dice) ?entry]]
+                   :weapon/type :weapon/heavy :damage/dice ?dice) ?entry]]
          (weapon-descriptions (:table/rows (heavy-weapons-source db))
                               (equipment-sections db))
          #"([\d,]+)/([\d,]+)" #"(\d+d\d+(?:\+\d+)?)([#]?)" cell-value)))

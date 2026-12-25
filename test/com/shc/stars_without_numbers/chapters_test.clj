@@ -9,6 +9,7 @@
             [com.shc.stars-without-numbers.db :as db]
             [com.shc.stars-without-numbers.game-questions-test :as questions]
             [com.shc.stars-without-numbers.gameplay-test :as gameplay]
+            [com.shc.stars-without-numbers.characters-test :as characters]
             [com.shc.stars-without-numbers.hazard-rules-test :as hazards]
             [com.shc.stars-without-numbers.psionic-abilities-test :as psionics]
             [datalevin.core :as d]))
@@ -56,7 +57,7 @@
             by-var (into {} (map (juxt identity #(% snapshot))) queries)
             results (into {} (for [[v result] by-var] [(:name (meta v)) result]))]
         (testing "Every discoverable query returns a self-describing resource"
-          (is (= 270 (count by-var)))
+          (is (= 273 (count by-var)))
           (is (= results (edn/read-string (pr-str results))))
           (doseq [v queries
                   :let [{:keys [name query/book query/chapter query/pages] :as m} (meta v)
@@ -90,7 +91,7 @@
           (is (nil? (ch/page snapshot 261))))
         (testing "Discovery and section order"
           (is (= 12 (count (ch/query-vars {:query/kind :rules}))))
-          (is (= 12 (count (set (map (comp :query/chapter meta) queries)))))
+          (is (= 13 (count (set (map (comp :query/chapter meta) queries)))))
           (is (= #{'disciplines 'core-techniques 'techniques 'torching-table 'torching-actions 'psionics-rules
                    'psionic-training-rules 'effort-rules 'system-strain-rules
                    'bending-the-future-rules 'using-and-detecting-telepathy-rules 'psionic-abilities}
@@ -111,6 +112,31 @@
                                      (vector? (:section/paragraphs %))
                                      (seq (:section/paragraphs %))))) rows) (str name))))
 
+        (testing "Character sheet labels retain their positions and links"
+          (let [front (:collection/items (results 'character-sheet-front))
+                back (:collection/items (results 'character-sheet-back))
+                marks (results 'character-sheet-callouts)
+                labels (frequencies (map :sheet/label front))]
+            (is (= 3 (count (ch/query-vars {:query/chapter :character-sheet}))))
+            (is (= [9 8 6 3] (mapv labels ["Name" "Mods" "Lvl" "AC"])))
+            (is (= 9 (count (set (for [item front :when (= "Name" (:sheet/label item))]
+                                   [(:sheet/x item) (:sheet/y item)])))))
+            (is (= 25 (count (set (keep :sheet/skill front)))))
+            (is (= 6 (count (set (keep :sheet/attribute front)))))
+            (is (= #{:save/physical :save/evasion :save/mental} (set (keep :sheet/save front))))
+            (is (= [:swn.rule/system-strain] (keep :sheet/rule front)))
+            (is (= ["Administer" "Connect" "Exert" "Fix" "Heal" "Know" "Lead" "Notice" "Perform"]
+                   (for [item front :when (and (:sheet/skill item) (< (:sheet/x item) 300))]
+                     (:sheet/label item))))
+            (is (labels "Max: +2 at lvl 3 | +3 at lvl 6 | +4 at lvl 9"))
+            (is (labels "Weapons Range and Ammo Total Atk Bonus"))
+            (is (= 13 (count back)))
+            (is (every? (set (map :sheet/label back))
+                        ["Current Goals" "Aliases / ID’s" "Stowed Equipment (Backpack)" "Starship Details"]))
+            (is (every? #(and (< 0 (:sheet/x %) 792) (< 0 (:sheet/y %) 612)) (concat front back)))
+            (is (= (:db/ident (results 'character-creation-steps)) (:sheet/sequence marks)))
+            (is (= [[1 2] [3] [4 5 9] [6] [7 8] [10] [11] [12] [13] [14 15] [16] [17] [18]]
+                   (mapv :sheet/steps (:collection/items marks))))))
         (testing "Character creation"
           (doseq [key '[character-creation-steps skills psychic-skills attribute-growth-rules
                         equipment-packages classes foci backgrounds]
@@ -130,7 +156,11 @@
             (is (= [[9 :swn.rule/hobby-skill]]
                    (for [step steps :when (:step/selection step)]
                      [(:step/number step) (:step/selection step)])))
-            (is (every? #(= #{:step/number :step/description} (set (keys (dissoc % :step/selection)))) (rest steps)))
+            (is (every? #(and (pos-int? (:step/number %)) (not (str/blank? (:step/description %)))) steps))
+            (is (= [:swn.catalog/equipment-packages "2d6" 100]
+                   ((juxt :step/equipment :credits/dice :credits/multiplier) (nth steps 12))))
+            (is (= [#{:character/name :character/goal} true]
+                   ((juxt :step/required-fields :goal/changeable?) (last steps))))
             (is (= ["3d6" [14 12 11 10 9 7] 14 1 true]
                    ((juxt :generation/roll :generation/array :generation/replacement
                           :generation/optional-replacements :generation/array-any-order?) (first steps))))
@@ -749,7 +779,7 @@
 
         (testing "Discover the defining Vars once and retain metadata on qualified symbols"
           (let [symbols (ch/query-symbols {})]
-            (is (= 12 (count (set (map namespace symbols)))))
+            (is (= 13 (count (set (map namespace symbols)))))
             (is (= (count queries) (count (set symbols)) (count results)))
             (is (= queries (map resolve symbols)))
             (is (= (map meta queries) (map meta symbols)))
@@ -894,8 +924,11 @@
           (let [dir (temp-dir)
                 records (mapv by-var queries)]
             (try
-              (let [edition (db/publish-resources! dir records)]
-                (is (= edition (db/publish-resources! dir records))))
+              (let [loaders (mapv (fn [group] #(mapv by-var group))
+                                  (vals (group-by (comp :query/chapter meta) queries)))
+                    edition (db/publish-chapters! dir loaders)]
+                (is (= 13 (count (:roots edition))))
+                (is (= edition (db/publish-chapters! dir loaders))))
               (let [game (db/connect-resources dir)]
                 (try
                   (let [db (d/db game)]
@@ -1108,6 +1141,25 @@
                                     [?attack :shock/rule ?shock]
                                     [?shock :db/ident ?shock-id]
                                     [?shock :shock/minimum-hit-damage? true]] db))))
+                    (testing "The sheet resolves definitions and numbered annotations after reopening"
+                      (is (= #{[:skill/telepathy "Telepathy"]}
+                             (d/q '[:find ?id ?name
+                                    :where
+                                    [?label :sheet/label "Telepathy"]
+                                    [?label :sheet/skill ?s]
+                                    [?s :db/ident ?id]
+                                    [?s :skill/name ?name]] db)))
+                      (is (= #{[4] [5] [9]}
+                             (d/q '[:find ?number
+                                    :where
+                                    [?sheet :sheet/sequence ?sequence]
+                                    [?sheet :collection/items ?mark]
+                                    [?mark :sheet/label "4, 5, 9"]
+                                    [?mark :sheet/steps ?pick]
+                                    [?pick :schema/value ?printed]
+                                    [?sequence :sequence/steps ?step]
+                                    [?step :step/number ?number]
+                                    [(= ?printed ?number)]] db))))
                     (questions/check-game db)
                     (gameplay/check-character-creation db)
                     (psionics/check-game db)
@@ -1254,6 +1306,7 @@
                                   [?action :action/rule ?rule]
                                   [?rule :growth/maximum ?maximum]] db))))
                   (finally (d/close game))))
+              (characters/check-campaign dir (io/file dir "campaign"))
               (finally (delete-temp! dir)))))
 
         (testing "Game resources and dice"
@@ -1389,7 +1442,9 @@
             (is (empty? (d/datoms pdf :ave :swn/derived)))
             (is (empty? (d/datoms pdf :ave :resource/query)))
             (let [baseline (into {} (map (juxt identity #(% pdf))) queries)]
-              (db/replace-resources! scratch (mapv baseline published))
+              (let [loaders (resources/chapter-loaders pdf)]
+                (is (= 13 (count loaders)))
+                (is (= 273 (:resources (db/transact-resources! pdf scratch)))))
               (let [combined (d/db scratch)]
                 (is (= (count published) (count (d/datoms combined :ave :resource/query))))
                 (doseq [query queries]
@@ -1407,16 +1462,16 @@
     (try
       (d/transact! conn [{:example/source "keep" :db/ident :example/source}])
       (let [before (vec (d/datoms (d/db conn) :eav))]
-        (with-redefs [resources/extract extract]
+        (with-redefs [resources/chapter-loaders (fn [db] [#(extract db)])]
           (db/transact-resources! conn)
           (db/transact-resources! conn)
           (is (= 2 (count (d/datoms (d/db conn) :ave :resource/query))))
           (is (= #{[1]} (d/q '[:find ?v :where [?r :table/action ?a] [?a :example/value ?v]]
                              (d/db conn)))))
-        (with-redefs [resources/extract (constantly [(assoc (first defs) :db/ident :example/source)])]
+        (with-redefs [resources/chapter-loaders (constantly [(constantly [(assoc (first defs) :db/ident :example/source)])])]
           (is (thrown? clojure.lang.ExceptionInfo (db/transact-resources! conn)))
           (is (= 2 (count (d/datoms (d/db conn) :ave :resource/query)))))
-        (with-redefs [resources/extract (constantly [(first defs)])]
+        (with-redefs [resources/chapter-loaders (constantly [(constantly [(first defs)])])]
           (db/transact-resources! (d/db conn) conn)
           (is (empty? (d/datoms (d/db conn) :ave :table/action))))
         (db/retract-resources! conn)
@@ -1430,7 +1485,7 @@
                  {:resource/query 'abilities :collection/items #{{:db/ident :ability/a} {:db/ident :ability/b}}}]]
     (try
       (d/transact! conn [[:db/add -1 :class/abilities -2] [:db/add -2 :old/text "Old heading"]])
-      (with-redefs [resources/extract (constantly records)]
+      (with-redefs [resources/chapter-loaders (constantly [(constantly records)])]
         (is (thrown? clojure.lang.ExceptionInfo (db/transact-resources! conn)))
         (let [edge (first (d/datoms (d/db conn) :ave :class/abilities))]
           (d/transact! conn [[:db/add (:e edge) :swn/derived true]
@@ -1510,3 +1565,40 @@
                     [_ :asset/category ?category]
                     [_ :goal/destroy-category ?category]] (d/db conn))))
       (finally (d/close conn)))))
+
+(deftest cross-book-publication
+  (let [dir (temp-dir)
+        calls (atom [])
+        ident #(keyword "example" (str "entry-" %))
+        records (fn [i] [{:resource/query (symbol (str "book-" i) "rules")
+                          :source/book (keyword (str "book-" i)) :source/chapter :rules
+                          :db/ident (ident i) :table/action (ident (mod (inc i) 10))
+                          :example/value (if (zero? i) 1 [i])}])
+        order [7 1 0 6 2 3 4 5 9 8]
+        loaders (mapv (fn [i] #(do (swap! calls conj i) (records i))) order)
+        broken (conj (pop loaders) (constantly [{:resource/query 'bad :db/ident (ident 8)
+                                                :table/action :missing}]))
+        edges (fn [conn] (d/q '[:find ?id ?next
+                                 :where [?e :db/ident ?id] [?e :table/action ?t]
+                                        [?t :db/ident ?next]] (d/db conn)))
+        expected (set (for [i order] [(ident i) (ident (mod (inc i) 10))]))]
+    (try
+      (db/publish-chapters! dir loaders)
+      (is (= (concat order order) @calls))
+      (is (thrown? Exception (db/publish-chapters! dir broken)))
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (db/publish-chapters! dir (conj loaders (constantly [{:resource/query 'dupe
+                                                                        :db/ident (ident 0)}])))))
+      (let [published (db/connect-resources dir)
+            combined (d/create-conn)]
+        (try
+          (is (= expected (edges published)))
+          (is (= :db.type/ref (get-in (d/schema published) [:example/value :db/valueType])))
+          (with-redefs [resources/chapter-loaders (constantly (vec (reverse loaders)))]
+            (db/transact-resources! combined))
+          (is (= expected (edges combined)))
+          (with-redefs [resources/chapter-loaders (constantly broken)]
+            (is (thrown? Exception (db/transact-resources! combined))))
+          (is (= expected (edges combined)))
+          (finally (d/close published) (d/close combined))))
+      (finally (delete-temp! dir)))))

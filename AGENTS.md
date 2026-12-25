@@ -1,5 +1,92 @@
 # Stars Without Number
 
+## Start with one playable question
+
+Work through the following steps for the first subsection of a new book.
+Repeat them as each mechanic lands. A whole-book review catches interactions
+between chapters, but a bad shape is cheapest to fix before copying it.
+
+1. Choose a concrete question a player would ask. Read the printed section,
+   its tables, footnotes and continuations. Write down a known answer and
+   a near miss before querying. Record the edition and both page systems.
+2. Trace the answer back to its owner. Search existing books for definitions
+   and relationships. Give each reusable entity one stable ident. Point
+   occurrences at it and keep quantity, rank, roll or condition on the
+   occurrence. Preserve distinct source claims when editions disagree.
+3. Extract the subsection from the PDF alone. Keep the wording alongside
+   typed facts. Prefer one visible Datalog query per question. A different
+   layout can need different joins while returning the same entity shape.
+   Check metadata discovery and the REPL example immediately.
+4. Run every discovered extractor in scope and inspect its actual EDN.
+   Start with a section or chapter, then include the other end of every
+   cross-book reference. Check missing and repeated rows, headings, source
+   order, parent-only dice, alternatives, exceptions and unresolved links.
+   Compare representative results to the page, including the last row.
+5. When adding publication, send the EDN through edn-schema and transact
+   into an isolated database. Close and reopen it. Check identity, ref
+   targets, cardinality, types and ordered values with Datalog. Repeat
+   extraction on a combined copy and require equal EDN. An extractor can
+   call another extractor but must never require a prior publication.
+6. Answer the original question from published facts alone. Keep gameplay
+   discovery separate. If a fact is missing, return to the extraction query.
+   Do not decode idents, parse prose, copy constants or roll dice to make
+   a gameplay test pass. Leave adjudication and player choices explicit.
+7. Turn each discrepancy into a small test with an independently verified
+   expectation. Fix the owner, rerun dependent queries and review the EDN
+   diff. After a shared schema change repeat across all books from a fresh
+   import. Keep generated data local and separate from active REPL files.
+
+For a local review, bind `db` to a PDF snapshot and `ch` to the chapter
+namespace. Use a fresh local output path. Include metadata explicitly
+because printing a symbol normally drops it.
+
+```clojure
+(let [rows (mapv (fn [v]
+                   {:resource/query (symbol v)
+                    :metadata (select-keys (meta v) [:query/book :query/chapter
+                                                     :query/kind :query/pages :query/pdf-pages])
+                    :result (v db)})
+                 (ch/query-vars {}))]
+  (spit path (pr-str rows))
+  (assert (= rows (clojure.edn/read-string (slurp path)))))
+```
+
+For gameplay, run every discovered query against each named input map.
+Keep input, qualified query name, result and any exception together. Include
+an empty map, a complete legal build, a partial build, overlapping grants,
+a disallowed combination, a boundary and an unusual item. Change one choice
+at a time. Verify which results should change and which should stay fixed.
+Distinguish an unanswered question, zero legal choices and invalid input.
+Check that an unavailable option grants nothing. Compare combined and
+standalone results when both exist. Agreement checks isolation. Verify
+the answers separately against the book. Record any unhandled cases.
+
+A worked example from SWN illustrates why testing each reference alone
+is insufficient. An Adventurer may choose two of three partial classes.
+Each individual edge is legal. Compare an empty choice, one partial, each
+legal pair and all three. Check focus grants, psychic skills, HP and attack
+together. The last case must not receive all three sets of benefits.
+Read the limit from the published choice. Apply the same check to any
+limited choice in this book using its own source and limits.
+
+For SWN, use the following form with the gameplay namespace aliased as
+`gp` and a map of named characters in `cases`. Use the same cases on both
+snapshots. Check every exception against the expected input contract.
+The single-database regression questions under `test` are a separate suite.
+
+```clojure
+(into {}
+      (for [[id character] cases]
+        [id {:input character
+             :results (into {}
+                            (for [v (gp/query-vars {})]
+                              [(symbol v)
+                               (try (v db character)
+                                    (catch Exception e
+                                      {:error (ex-message e)
+                                       :data (ex-data e)}))]))}]))
+```
+
 ## Authoring queries
 
 - Keep one public function per book subsection in its defining `chapters.<chapter>` namespace. Each discoverable query takes `[db]`. Tag its var with `:query/book`, `:query/chapter`, `:query/kind` and inclusive printed `:query/pages` where available. Navigation helpers take zero-based PDF indexes.
@@ -575,3 +662,94 @@ a cross-chapter exception against the same rule after reopening the DB.
   Exercise both sides of restrictions. A Psychic gets the ordinary focus
   allowance even with no additional class focus. Missing choices must not
   silently produce new grants.
+
+For character statistics, keep `:character/foci` as an ident-to-level map
+and `:character/weapons` as a set of equipped weapon idents. Use a single
+ident for each of `:character/armor` and `:character/shield`. A shield in
+the character map means the character can use it against the attack.
+Leave dice unevaluated. Expose the minimum, pre-minimum modifier and
+post-minimum bonuses separately when the order changes a result.
+
+Exercise each weapon profile. Distinguish the number of legal attacks
+from the number of damage expressions. A grenade can use Shoot or Exert
+and has one blast expression. A placed charge has a save and damage
+without a conventional attack roll. Include a negative test for applying
+a skill bonus outside the scope of its focus.
+
+For partial characters, keep an unanswered question distinct from an
+exhausted choice. For example, without a recognized full class
+`available-foci` returns nil. When no hobby skills remain, preserve
+`:training/pick-count` and return an empty `:character/skills` map.
+Reject invalid inputs with `ex-info` at the question that consumes them.
+Check mixed equipment sets, swapped armor and shield slots, zero and
+fractional levels, and an over-budget selection alongside a valid one.
+A catalog question can still show the choices needed to repair a build.
+
+Check focus ranks and class restrictions against the published profiles.
+Count earned focus levels using the advancement thresholds, and check
+the same character immediately before and at a threshold. Leave category,
+background fit and optional origin approval to the GM. Keep the starting
+HP question distinct from calculating an advanced character's total HP.
+
+## Character sheets and application vocabulary
+
+Start with the sheet as a source. Compare the annotated example with the
+full-size pages. Extract labels and printed instructions before designing
+state. Keep repeated placements, even when several captions say "Name".
+Text positions are baseline origins. Verify field boundaries independently
+before using them for PDF output. A blank on the sheet is not necessarily
+a value to persist.
+
+Use the published graph to check a candidate key's meaning, value type,
+cardinality and reference target. Check existing consumers as well.
+A new use of a shared attribute can accidentally broaden an unscoped
+Datalog join. Reuse the key when the semantics and storage agree. Keep
+application identity and mutable state separate from printed rule terms
+and calculated numbers. The sheet writer's flat keys are a rendering
+interface. See [the sheet audit](docs/character-sheet.md) for examples.
+
+## Publish multiple books in two passes
+
+Group discoverable Vars by both `:query/book` and `:query/chapter`.
+Keep a vector of zero-argument chapter functions over stable source database
+values. Each invocation returns a fresh vector of resource maps. A cached
+lazy sequence of results can retain the entire collection. Do not use it
+as the input to a multi-book build.
+
+1. Run each chapter once. Call edn-schema's `prepare-identities` and write
+   just those identity assertions. Carry its `:inference` value to the next
+   chapter. Keep one owner per identity across books. If two supplements
+   define different things with the same name, resolve that ambiguity in
+   extraction and test both references.
+2. Install the final inferred schema. Run the same chapters again, using
+   `prepare-content` with the final inference. Write one chapter at a time.
+   Named subjects and reference values use lookup refs. Anonymous tempids
+   belong to the current transaction. Never use a tempid in a later batch.
+3. Test reversed chapter order, a cycle between books, mixed scalar and
+   collection values, a duplicate owner, and a missing target in the final
+   chapter. Verify joins after reopening and verify the prior edition
+   survives failure. Compare one chapter at a time. Keep publication and
+   player state separate.
+
+## Persisted characters
+
+Campaigns contain irreplaceable player decisions. Use a separate directory
+under `campaigns/`, outside the rebuildable `data/` tree. Initialize once
+from a published edition with `db/connect-campaign`. Never refresh the
+edition inside a campaign or copy entity numbers between databases. Use
+book idents for portability and resolve them inside the target transaction.
+
+Keep the gameplay input shape on save and load. Use edn-schema for the
+owned records and declare the character UUID identity explicitly. Link to
+the book through `prepare-content` lookup refs. Check the target's meaning, including
+that a partial class cannot be the full class. Schema inference cannot
+decide ownership. Enumerate the owned edges and never follow arbitrary
+outgoing refs for deletion. Keep derived totals out of character snapshots.
+
+A save replaces the complete character. Exercise two different UUIDs with
+the same name and skill, an unchanged save, an update, an omitted field,
+empty collections, repeated inventory items, a failed write and a reopen
+without a publication. Check stable character identity, no abandoned
+children and unchanged shared book facts. For read queries on saved data,
+use `:query/source :campaign` and the usual `[db character]` signature.
+Scope the join to the UUID. See [the campaign examples](docs/campaigns.md).

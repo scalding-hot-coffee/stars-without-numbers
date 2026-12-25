@@ -16,6 +16,7 @@ target/
 # datalevin storage - wherever you end up pointing (d/get-conn ...)
 # keep the db dir out of the repo:
 data/
+campaigns/
 datalevin/
 
 # the rulebook - 9MB binary, keep out of git history

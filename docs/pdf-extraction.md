@@ -73,7 +73,7 @@ links out of this disposable database. The two-argument form accepts a PDF
 database value and a clean target connection. Use the standalone publisher
 below to produce a versioned edition instead.
 
-To refresh both databases from one extraction, evaluate these forms with
+For an explicitly materialized, single-vector import, evaluate these forms with
 the rulebook connection open. Each write is independent. A combined refresh
 retracts the previous derived facts, upgrades eligible owned fields and
 installs their replacements inside one transaction. A conflicting source
@@ -149,14 +149,42 @@ The game database is a derived snapshot. Keep campaign state elsewhere.
 ```
 
 The default directory is `data/resources`. Both functions accept a custom
-directory as their last argument. Building reruns the queries. Opening only
-reads the current edition. The publisher checks the complete EDN against
-the previous snapshot. Identical records reuse it. A change builds a new
-directory, validates the round trip, closes the writer and atomically replaces
-`current.edn`. Use one writer per directory. Existing readers retain the old
-edition until reopened. Older and interrupted editions remain on disk. Keep
-the current one and any directory with active readers. No PDF, campaign or
-previous edition is deleted.
+directory as their last argument. Opening reads only the current edition.
+Use one writer per directory. Existing readers retain their edition until
+reopened. Back up player state separately.
+
+### Chapters across books
+
+`db/build-resources!` and `db/transact-resources!` group query Vars by
+book and chapter. Each chapter runs twice against the same source. The
+first pass writes identities and accumulates schema information. The second
+uses lookup refs to populate those entities, including circular links.
+Only one batch of extraction results is needed at a time. The combined
+development database keeps the replacement inside one write transaction.
+Prefer the standalone publisher for large collections.
+
+For multiple source databases, keep each connection open and unchanged
+for both passes. Create a single vector of functions before publishing.
+Here `sources` maps each book keyword to its own PDF database value.
+
+```clojure
+(require '[com.shc.stars-without-numbers.resources :as resources])
+
+(def loaders
+  (into [] (mapcat (fn [[book source]]
+                     (resources/chapter-loaders source {:query/book book})))
+        (sort-by key sources)))
+(db/publish-chapters! "data/library" loaders)
+```
+
+Each definition has one owner. References may cross books in any order.
+Duplicate query symbols, repeated identities and missing targets stop
+publication. The standalone publisher verifies each chapter against its
+EDN and compares prior results one chapter at a time. Identical chapters
+in the same order reuse the current edition. Changed editions replace
+`current.edn` atomically. Format 2 stores one root per chapter. Format 1
+remains readable and upgrades on the next build. Keep old editions while
+readers still use them.
 
 ### Resource contracts
 

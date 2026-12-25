@@ -42,7 +42,7 @@
   [db]
   (let [steps
         (->> (d/q '[:find ?step ?entry
-                    :in $ ?section-title ?marker? ?generation ?attributes ?scores
+                    :in $ ?section-title ?marker? ?generation ?attributes ?scores ?credits
                     :where
                     ;; Follow the outline action to its named destination.
                     [(q [:find ?name .
@@ -153,7 +153,7 @@
                     ;; Decode punctuation from the book's font encoding.
                     [(clojure.string/escape ?trimmed {\™ "’" \Š "—" \ﬁ "“" \ﬂ "”"}) ?description]
                     [(hash-map :step/number ?step :step/description ?description) ?item]
-                    (or-join [?step ?item ?description ?generation ?attributes ?scores ?entry]
+                    (or-join [?step ?item ?description ?generation ?attributes ?scores ?credits ?entry]
                       (and [(= ?step 1)]
                            [(re-find ?generation ?description) [_ ?names ?die ?array ?replacement]]
                            [(?attributes ?names) ?order]
@@ -164,7 +164,16 @@
                                    :generation/array-any-order? true :generation/optional-replacements 1) ?entry])
                       (and [(clojure.string/includes? ?description "hobby expertise")]
                            [(assoc ?item :step/selection :swn.rule/hobby-skill) ?entry])
-                      (and [(not= ?step 1)]
+                      (and [(= ?step 13)]
+                           [(re-find ?credits ?description) [_ ?dice ?scale]]
+                           [(assoc ?item :step/equipment :swn.catalog/equipment-packages
+                                   :credits/dice ?dice :credits/multiplier (parse-long ?scale)) ?entry])
+                      (and [(= ?step 18)]
+                           [(clojure.string/includes? ?description "a name and a goal")]
+                           [(clojure.string/includes? ?description "goal might change") ?changeable]
+                           [(assoc ?item :step/required-fields #{:character/name :character/goal}
+                                   :goal/changeable? ?changeable) ?entry])
+                      (and [(not (contains? #{1 13 18} ?step))]
                            [(not (clojure.string/includes? ?description "hobby expertise"))]
                            [(identity ?item) ?entry]))]
                   db "Summary of Character Creation" #(boolean (re-matches #"\d+\." %))
@@ -172,7 +181,8 @@
                   (fn [names]
                     (mapv #(hash-map :score/attribute (label-ident "attribute" %))
                           (str/split names #", (?:and )?")))
-                  (fn [scores] (mapv parse-long (re-seq #"\d+" scores))))
+                  (fn [scores] (mapv parse-long (re-seq #"\d+" scores)))
+                  #"roll (\d+d\d+) x (\d+) to find out how many starting credits")
              (into (sorted-map))
              vals
              vec)]
